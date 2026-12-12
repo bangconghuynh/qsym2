@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::iter::Sum;
 use std::ops::{Add, Index, Sub};
 
 use anyhow::{ensure, format_err};
@@ -436,8 +435,7 @@ impl<'a, T> Eq for Density<'a, T> where T: ComplexFloat<Real = f64> + Lapack {}
 // -----
 impl<'a, T> fmt::Debug for Density<'a, T>
 where
-    T: fmt::Debug + ComplexFloat + Lapack,
-    <T as ComplexFloat>::Real: Sum + From<u16> + fmt::Debug,
+    T: ComplexFloat + Lapack,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -445,9 +443,7 @@ where
             "Density[density matrix of dimensions {}]",
             self.density_matrix
                 .shape()
-                .iter()
-                .map(|x| x.to_string())
-                .collect::<Vec<_>>()
+                .into_iter()
                 .join("×")
         )?;
         Ok(())
@@ -459,8 +455,7 @@ where
 // -------
 impl<'a, T> fmt::Display for Density<'a, T>
 where
-    T: fmt::Display + ComplexFloat + Lapack,
-    <T as ComplexFloat>::Real: Sum + From<u16> + fmt::Display,
+    T: ComplexFloat + Lapack,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -468,9 +463,7 @@ where
             "Density[density matrix of dimensions {}]",
             self.density_matrix
                 .shape()
-                .iter()
-                .map(|x| x.to_string())
-                .collect::<Vec<_>>()
+                .into_iter()
                 .join("×")
         )?;
         Ok(())
