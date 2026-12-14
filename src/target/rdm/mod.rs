@@ -15,6 +15,8 @@ use crate::angmom::spinor_rotation_3d::StructureConstraint;
 use crate::auxiliary::molecule::Molecule;
 use crate::basis::ao::BasisAngularOrder;
 
+mod rdm_transformation;
+
 /// Structure to manage reduced density matrices (RDMs) in atomic-orbital bases.
 #[derive(Builder, Clone)]
 #[builder(build_fn(validate = "Self::validate"))]

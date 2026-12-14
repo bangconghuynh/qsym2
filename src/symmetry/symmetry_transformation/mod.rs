@@ -3,10 +3,10 @@
 use std::error::Error;
 use std::fmt;
 
-use anyhow::format_err;
+use anyhow::{ensure, format_err};
 use itertools::Itertools;
 use nalgebra::Vector3;
-use ndarray::{Array, Array2, Axis, RemoveAxis};
+use ndarray::{Array, Array2, Axis, RemoveAxis, s};
 use num_complex::Complex;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
@@ -532,6 +532,60 @@ where
         r = r.select(*axis, &permuted_shell_indices);
     }
     r
+}
+
+/// Generates a permutation matrix for permuting the generalised rows along any dimension according
+/// to how the atoms are permuted.
+///
+/// Given a coefficent array containing an atomic-orbital axis with index `j`, this permutation
+/// matrix should be contracted as `ij,j->i` to permute the generalised rows along this axis
+/// accordingly.
+///
+/// # Arguments
+///
+/// * `atom_perm` - A permutation for the atoms.
+/// * `bao` - A structure specifying the angular order of the underlying basis.
+///
+/// # Returns
+///
+/// The permutation matrix.
+///
+/// # Panics
+///
+/// Panics if the permutation rank does not match the number of atoms in the basis.
+pub(crate) fn generate_permutation_matrix_by_atoms(
+    atom_perm: &Permutation<usize>,
+    bao: &BasisAngularOrder,
+) -> Result<Array2<bool>, anyhow::Error> {
+    assert_eq!(
+        atom_perm.rank(),
+        bao.n_atoms(),
+        "The rank of permutation does not match the number of atoms in the basis."
+    );
+    let atom_boundary_indices = bao.atom_boundary_indices();
+    let mut permutation_matrix = Array2::<bool>::from_elem((bao.n_funcs(), bao.n_funcs()), false);
+    atom_perm
+        .image()
+        .iter()
+        .enumerate()
+        .map(|(dest_i, source_i)| {
+            let (source_shell_min, source_shell_max) = atom_boundary_indices[*source_i];
+            let (dest_shell_min, dest_shell_max) = atom_boundary_indices[dest_i];
+            ensure!(
+                dest_shell_max - dest_shell_min == source_shell_max - source_shell_min,
+                "Source and destination shells have different sizes."
+            );
+            permutation_matrix
+                .slice_mut(s![
+                    dest_shell_min..dest_shell_max,
+                    source_shell_min..source_shell_max
+                ])
+                .diag_mut()
+                .fill(true);
+            Ok(())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(permutation_matrix)
 }
 
 /// Assembles spherical-harmonic rotation matrices for all shells.
