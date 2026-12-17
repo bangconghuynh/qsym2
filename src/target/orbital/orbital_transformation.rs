@@ -1,9 +1,9 @@
 //! Implementation of symmetry transformations for orbitals.
 
-use std::collections::HashSet;
 use std::ops::Mul;
 
 use approx;
+use itertools::Itertools;
 use nalgebra::Vector3;
 use ndarray::{Array1, Array2, Axis, LinalgScalar, ScalarOperand, array, concatenate, s};
 use ndarray_linalg::types::Lapack;
@@ -355,20 +355,12 @@ impl<'a> SpinUnitaryTransformable for MolecularOrbital<'a, f64, SpinConstraint> 
                         ));
                     }
 
-                    let nspatial_set = self
-                        .baos
-                        .iter()
-                        .map(|bao| bao.n_funcs())
-                        .collect::<HashSet<usize>>();
-                    if nspatial_set.len() != 1 {
-                        return Err(TransformationError("Both explicit components in the generalised spin constraint must have the same number of spatial AO basis functions.".to_string()));
+                    if !self.baos.iter().all_equal() {
+                        return Err(TransformationError(
+                            "Spin transformations with generalised spin constraint require identical `BasisAngularOrder`s for all explicit components.".to_string(),
+                        ));
                     }
-                    let nspatial = *nspatial_set.iter().next().ok_or_else(|| {
-                        TransformationError(
-                            "Unable to obtain the number of spatial AO basis functions."
-                                .to_string(),
-                        )
-                    })?;
+                    let nspatial = self.baos[0].n_funcs();
 
                     let old_coeff = &self.coefficients;
                     let new_coefficients = if increasingm {
@@ -542,19 +534,12 @@ where
                     panic!("Only two-component spinor transformations are supported for now.");
                 }
 
-                let nspatial_set = self
-                    .baos
-                    .iter()
-                    .map(|bao| bao.n_funcs())
-                    .collect::<HashSet<usize>>();
-                if nspatial_set.len() != 1 {
-                    return Err(TransformationError("Both explicit components in the generalised spin constraint must have the same number of spatial AO basis functions.".to_string()));
+                if !self.baos.iter().all_equal() {
+                    return Err(TransformationError(
+                        "Spin transformations with generalised spin constraint require identical `BasisAngularOrder`s for all explicit components.".to_string(),
+                    ));
                 }
-                let nspatial = *nspatial_set.iter().next().ok_or_else(|| {
-                    TransformationError(
-                        "Unable to obtain the number of spatial AO basis functions.".to_string(),
-                    )
-                })?;
+                let nspatial = self.baos[0].n_funcs();
 
                 let old_coeff = &self.coefficients;
                 let new_coefficients = if increasingm {

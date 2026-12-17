@@ -14,16 +14,17 @@ use num_traits::float::{Float, FloatConst};
 use crate::angmom::spinor_rotation_3d::StructureConstraint;
 use crate::auxiliary::molecule::Molecule;
 use crate::basis::ao::BasisAngularOrder;
+use crate::permutation::{Permutation, permute_inplace};
 
 mod rdm_transformation;
 
 /// Structure to manage reduced density matrices (RDMs) in atomic-orbital bases.
 #[derive(Builder, Clone)]
-#[builder(build_fn(validate = "Self::validate"))]
+#[builder(build_fn(private, name = "build_unordered", validate = "Self::validate"))]
 pub struct RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     /// The structure constraint associated with the array describing this RDM.
@@ -46,8 +47,18 @@ where
     /// The associated molecule.
     mol: &'a Molecule,
 
-    /// The array describing this RDM.
-    rdm: Array<T, D>,
+    /// The arrays describing this RDM, one for each spin combination. For each array with indices
+    /// `ijkl⋯,pqrs⋯`, the first half of the indices correspond to the unconjugated coefficients,
+    /// and the second half conjugated coefficients. This means that the number of indices in each
+    /// array must be even.
+    rdms: Vec<Array<T, D>>,
+
+    /// An optional vector containing the $`2m_j`$ patterns for the unrestricted RDM arrays, one for
+    /// each spin combination. Each $`2m_j`$ pattern is in turn a vector containing the
+    /// $`(2j, 2m_j)`$ tuples corresponding to the axes of the corresponding RDM block. This is only
+    /// required for the unrestricted spin constraint.
+    #[builder(default = "None")]
+    unrestricted_spin_patterns: Option<Vec<Vec<(u8, i8)>>>,
 
     /// The threshold for comparing RDMs.
     threshold: <T as ComplexFloat>::Real,
@@ -56,9 +67,23 @@ where
 impl<'a, T, SC, D> RDMBuilder<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
+    pub fn build(&self) -> Result<RDM<'a, T, SC, D>, RDMBuilderError> {
+        let mut rdm = self.build_unordered()?;
+        rdm.reorder_rdms_by_unrestricted_spin_patterns()
+            .map_err(|err| RDMBuilderError::from(err.to_string()))?;
+        if let Some(spinss) = rdm.unrestricted_spin_patterns.as_ref() {
+            if !spinss.iter().all_unique() {
+                return Err(RDMBuilderError::from(
+                    "Unrestricted spin patterns are not all unique.".to_string(),
+                ));
+            }
+        }
+        Ok(rdm)
+    }
+
     fn validate(&self) -> Result<(), String> {
         let structcons = self
             .structure_constraint
@@ -76,17 +101,42 @@ where
         }
 
         let nbas_tot = baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
-        let rdm = self.rdm.as_ref().ok_or("No RDM array found.".to_string())?;
-        let rdm_shape_check = {
-            if !rdm.shape().iter().all(|n| *n == nbas_tot) {
-                log::error!(
-                    "Unexpected shapes of RDM array: {nbas_tot} expected for each dimension, but {} found.",
-                    rdm.shape().into_iter().join("×")
-                );
-                false
-            } else {
-                true
-            }
+        let rdms = self
+            .rdms
+            .as_ref()
+            .ok_or("No RDM arrays found.".to_string())?;
+        let rdms_shape_check = {
+            rdms.iter().all(|rdm| {
+                if !rdm.shape().iter().all(|n| *n == nbas_tot) {
+                    log::error!(
+                        "Unexpected shapes of RDM array: {nbas_tot} expected for each dimension, but {} found.",
+                        rdm.shape().into_iter().join("×")
+                    );
+                    false
+                } else if rdm.ndim() % 2 != 0 {
+                    log::error!(
+                        "Each RDM array must have an even number of dimensions, but {} found.",
+                        rdm.ndim()
+                    );
+                    false
+                } else {
+                    true
+                }
+            })
+        };
+
+        let unrestricted_spin_patterns = self.unrestricted_spin_patterns.clone().flatten();
+        let unrestricted_spin_patterns_check = if let Some(spinss) = unrestricted_spin_patterns {
+            spinss.len() == rdms.len()
+                && spinss
+                    .iter()
+                    .zip(rdms.iter())
+                    .all(|(spins, rdm)| spins.len() == rdm.ndim())
+                && spinss.iter().all_unique()
+        } else {
+            // Only when there is only one coefficient matrix, and hence one spin component,
+            // are the spin patterns not required.
+            structcons.n_coefficient_matrices() == 1 && rdms.len() == 1
         };
 
         let mol = self.mol.ok_or("No molecule found.".to_string())?;
@@ -104,13 +154,15 @@ where
             );
         }
 
-        if baos_length_check && rdm_shape_check && natoms_check {
+        if unrestricted_spin_patterns_check && baos_length_check && rdms_shape_check && natoms_check
+        {
             Ok(())
         } else {
             Err(format!(
-                "Slater determinant validation failed:
+                "RDM validation failed:
+                    unrestricted_spin_patterns ({unrestricted_spin_patterns_check}),
                     baos_length ({baos_length_check}),
-                    rdm_shape ({rdm_shape_check}),
+                    rdms_shape ({rdms_shape_check}),
                     natoms ({natoms_check})."
             ))
         }
@@ -132,7 +184,7 @@ where
 impl<'a, T, SC, D> RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Clone + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     /// Returns the complex-symmetric flag of the RDM.
@@ -161,12 +213,75 @@ where
         self.mol
     }
 
-    /// Returns a shared reference to a vector of coefficient arrays.
-    pub fn rdm(&self) -> &Array<T, D> {
-        &self.rdm
+    /// Returns a shared reference to a vector of RDM arrays.
+    pub fn rdms(&self) -> &Vec<Array<T, D>> {
+        &self.rdms
     }
 
-    /// Returns the threshold with which determinants are compared.
+    /// Returns an optional vector containing the $`2m_j`$ patterns for the unrestricted RDM arrays,
+    /// one for each spin combination.
+    pub fn unrestricted_spin_patterns(&self) -> Option<&Vec<Vec<(u8, i8)>>> {
+        self.unrestricted_spin_patterns.as_ref()
+    }
+
+    pub fn reorder_rdms_by_unrestricted_spin_patterns(
+        &mut self,
+    ) -> Result<&mut Self, anyhow::Error> {
+        let Some(spinss) = self.unrestricted_spin_patterns.as_mut() else {
+            return Ok(self);
+        };
+
+        // For each RDM array, reorder the spin patterns and axes
+        spinss
+            .iter_mut()
+            .zip(self.rdms.iter_mut())
+            .map(|(spins, rdm)| {
+                let half_dim = spins.len().div_euclid(2);
+                let mut unconjugated_indices = (0..half_dim).collect_vec();
+                let spins_negj = spins
+                    .iter()
+                    .map(|&(twoj, twom)| (twoj, -twom))
+                    .collect_vec();
+                unconjugated_indices.sort_by_key(|&i| (spins_negj[i], spins_negj[i + half_dim]));
+                let conjugated_indices = unconjugated_indices
+                    .iter()
+                    .map(|&i| i + half_dim)
+                    .collect_vec();
+                let indices = unconjugated_indices
+                    .into_iter()
+                    .chain(conjugated_indices.into_iter())
+                    .collect_vec();
+
+                let mut axes_d = D::zeros(rdm.ndim());
+                for (j, &i) in indices.iter().enumerate() {
+                    axes_d[j] = i;
+                }
+                let perm = Permutation::from_image(indices)?;
+                permute_inplace(spins, &perm);
+                rdm.permute_axes(axes_d);
+                Ok::<_, anyhow::Error>(())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Reorder the RDM arrays
+        let mut indices = (0..spinss.len()).collect_vec();
+        let spinss_negj = spinss
+            .iter()
+            .map(|spins| {
+                spins
+                    .iter()
+                    .map(|&(twoj, twom)| (twoj, -twom))
+                    .collect_vec()
+            })
+            .collect_vec();
+        indices.sort_by_key(|&i| &spinss_negj[i]);
+        let perm = Permutation::from_image(indices)?;
+        permute_inplace(spinss, &perm);
+        permute_inplace(&mut self.rdms, &perm);
+        Ok(self)
+    }
+
+    /// Returns the threshold with which RDMs are compared.
     pub fn threshold(&self) -> <T as ComplexFloat>::Real {
         self.threshold
     }
@@ -183,13 +298,18 @@ impl<'a, T, SC, D> From<RDM<'a, T, SC, D>> for RDM<'a, Complex<T>, SC, D>
 where
     T: Float + FloatConst + Lapack,
     Complex<T>: Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     fn from(value: RDM<'a, T, SC, D>) -> Self {
         RDM {
             structure_constraint: value.structure_constraint,
-            rdm: value.rdm.map(Complex::from),
+            rdms: value
+                .rdms
+                .iter()
+                .map(|rdm| rdm.map(Complex::from))
+                .collect_vec(),
+            unrestricted_spin_patterns: value.unrestricted_spin_patterns.clone(),
             baos: value.baos,
             mol: value.mol,
             complex_symmetric: value.complex_symmetric,
@@ -205,21 +325,41 @@ where
 impl<'a, T, SC, D> PartialEq for RDM<'a, T, SC, D>
 where
     T: ComplexFloat<Real = f64> + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     fn eq(&self, other: &Self) -> bool {
         let thresh = (self.threshold * other.threshold).sqrt();
-        let rdm_eq = approx::relative_eq!(
-            (&self.rdm - &other.rdm)
-                .map(|x| ComplexFloat::abs(*x).powi(2))
-                .sum()
-                .sqrt(),
-            0.0,
-            epsilon = thresh,
-            max_relative = thresh,
-        );
-        self.baos == other.baos && self.mol == other.mol && rdm_eq
+        let spin_patterns_eq = match (
+            self.unrestricted_spin_patterns.as_ref(),
+            other.unrestricted_spin_patterns.as_ref(),
+        ) {
+            (None, None) => true,
+            (None, Some(_)) | (Some(_), None) => false,
+            (Some(s_spinss), Some(o_spinss)) => {
+                s_spinss.len() == o_spinss.len()
+                    && s_spinss
+                        .iter()
+                        .zip(o_spinss.iter())
+                        .all(|(s_spins, o_spins)| s_spins == o_spins)
+            }
+        };
+        let rdms_eq = self
+            .rdms
+            .iter()
+            .zip(other.rdms.iter())
+            .all(|(s_rdm, o_rdm)| {
+                approx::relative_eq!(
+                    (s_rdm - o_rdm)
+                        .map(|x| ComplexFloat::abs(*x).powi(2))
+                        .sum()
+                        .sqrt(),
+                    0.0,
+                    epsilon = thresh,
+                    max_relative = thresh,
+                )
+            });
+        self.baos == other.baos && self.mol == other.mol && rdms_eq && spin_patterns_eq
     }
 }
 
@@ -229,7 +369,7 @@ where
 impl<'a, T, SC, D> Eq for RDM<'a, T, SC, D>
 where
     T: ComplexFloat<Real = f64> + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
 }
@@ -240,14 +380,24 @@ where
 impl<'a, T, SC, D> fmt::Debug for RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let dims = self
+            .rdms
+            .iter()
+            .map(|rdm| rdm.shape().into_iter().join("×").to_string())
+            .collect_vec();
         write!(
             f,
-            "RDM[array of dimensions {}]",
-            self.rdm.shape().into_iter().join("×")
+            "RDM[{} of dimensions {}]",
+            if self.rdms.len() == 1 {
+                "array"
+            } else {
+                "arrays"
+            },
+            dims.into_iter().join(", ")
         )?;
         Ok(())
     }
@@ -259,14 +409,24 @@ where
 impl<'a, T, SC, D> fmt::Display for RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let dims = self
+            .rdms
+            .iter()
+            .map(|rdm| format!("{}", rdm.shape().into_iter().join("×")))
+            .collect_vec();
         write!(
             f,
-            "RDM[array of dimensions {}]",
-            self.rdm.shape().into_iter().join("×")
+            "RDM[{} of dimensions {}]",
+            if self.rdms.len() == 1 {
+                "array"
+            } else {
+                "arrays"
+            },
+            dims.into_iter().join(", ")
         )?;
         Ok(())
     }
@@ -278,17 +438,24 @@ where
 impl<'a, T, SC, D> Add<&'_ RDM<'a, T, SC, D>> for &RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;
 
     fn add(self, rhs: &RDM<'a, T, SC, D>) -> Self::Output {
         assert_eq!(
-            self.rdm.shape(),
-            rhs.rdm.shape(),
-            "Inconsistent shapes of RDMs between `self` and `rhs`."
+            self.rdms.len(),
+            rhs.rdms.len(),
+            "Inconsistent number of RDM arrays between `self` and `rhs`."
         );
+        for (s_rdm, o_rdm) in self.rdms.iter().zip(rhs.rdms.iter()) {
+            assert_eq!(
+                s_rdm.shape(),
+                o_rdm.shape(),
+                "Inconsistent shape of RDM arrays between `self` and `rhs`."
+            );
+        }
         assert_eq!(
             self.baos, rhs.baos,
             "Inconsistent basis angular orders between `self` and `rhs`."
@@ -297,22 +464,45 @@ where
             self.complex_symmetric, rhs.complex_symmetric,
             "Inconsistent complex symmetric flags between `self` and `rhs`."
         );
-        RDM {
-            structure_constraint: self.structure_constraint,
-            rdm: self.rdm + rhs.rdm,
-            baos: self.baos,
-            mol: self.mol,
-            complex_symmetric: self.complex_symmetric,
-            complex_conjugated: false,
-            threshold: self.threshold,
-        }
+        let spin_patterns = match (
+            self.unrestricted_spin_patterns.as_ref(),
+            rhs.unrestricted_spin_patterns.as_ref(),
+        ) {
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+            (Some(s_spins), Some(o_spins)) => s_spins
+                .iter()
+                .zip(o_spins.iter())
+                .all(|(s_spin, o_spin)| s_spin == o_spin),
+        };
+        assert!(
+            spin_patterns,
+            "Inconsistent 2m_j patterns between `self` and `rhs`."
+        );
+        RDM::builder()
+            .structure_constraint(self.structure_constraint.clone())
+            .rdms(
+                self.rdms
+                    .iter()
+                    .zip(rhs.rdms.iter())
+                    .map(|(s_rdm, o_rdm)| s_rdm + o_rdm)
+                    .collect_vec(),
+            )
+            .unrestricted_spin_patterns(self.unrestricted_spin_patterns.clone())
+            .baos(self.baos.clone())
+            .mol(self.mol)
+            .complex_symmetric(self.complex_symmetric)
+            .complex_conjugated(false)
+            .threshold(self.threshold)
+            .build()
+            .expect("Unable to add two RDMs.")
     }
 }
 
 impl<'a, T, SC, D> Add<&'_ RDM<'a, T, SC, D>> for RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;
@@ -325,7 +515,7 @@ where
 impl<'a, T, SC, D> Add<RDM<'a, T, SC, D>> for RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;
@@ -338,7 +528,7 @@ where
 impl<'a, T, SC, D> Add<RDM<'a, T, SC, D>> for &RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;
@@ -354,17 +544,24 @@ where
 impl<'a, T, SC, D> Sub<&'_ RDM<'a, T, SC, D>> for &RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;
 
     fn sub(self, rhs: &RDM<'a, T, SC, D>) -> Self::Output {
         assert_eq!(
-            self.rdm.shape(),
-            rhs.rdm.shape(),
-            "Inconsistent shapes of RDMs between `self` and `rhs`."
+            self.rdms.len(),
+            rhs.rdms.len(),
+            "Inconsistent number of RDM arrays between `self` and `rhs`."
         );
+        for (s_rdm, o_rdm) in self.rdms.iter().zip(rhs.rdms.iter()) {
+            assert_eq!(
+                s_rdm.shape(),
+                o_rdm.shape(),
+                "Inconsistent shape of RDM arrays between `self` and `rhs`."
+            );
+        }
         assert_eq!(
             self.baos, rhs.baos,
             "Inconsistent basis angular orders between `self` and `rhs`."
@@ -373,22 +570,45 @@ where
             self.complex_symmetric, rhs.complex_symmetric,
             "Inconsistent complex symmetric flags between `self` and `rhs`."
         );
-        RDM {
-            structure_constraint: self.structure_constraint,
-            rdm: self.rdm - rhs.rdm,
-            baos: self.baos,
-            mol: self.mol,
-            complex_symmetric: self.complex_symmetric,
-            complex_conjugated: false,
-            threshold: self.threshold,
-        }
+        let spin_patterns = match (
+            self.unrestricted_spin_patterns.as_ref(),
+            rhs.unrestricted_spin_patterns.as_ref(),
+        ) {
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+            (Some(s_spins), Some(o_spins)) => s_spins
+                .iter()
+                .zip(o_spins.iter())
+                .all(|(s_spin, o_spin)| s_spin == o_spin),
+        };
+        assert!(
+            spin_patterns,
+            "Inconsistent 2m_j patterns between `self` and `rhs`."
+        );
+        RDM::builder()
+            .structure_constraint(self.structure_constraint.clone())
+            .rdms(
+                self.rdms
+                    .iter()
+                    .zip(rhs.rdms.iter())
+                    .map(|(s_rdm, o_rdm)| s_rdm - o_rdm)
+                    .collect_vec(),
+            )
+            .unrestricted_spin_patterns(self.unrestricted_spin_patterns.clone())
+            .baos(self.baos.clone())
+            .mol(self.mol)
+            .complex_symmetric(self.complex_symmetric)
+            .complex_conjugated(false)
+            .threshold(self.threshold)
+            .build()
+            .expect("Unable to subtract two RDMs.")
     }
 }
 
 impl<'a, T, SC, D> Sub<&'_ RDM<'a, T, SC, D>> for RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;
@@ -401,7 +621,7 @@ where
 impl<'a, T, SC, D> Sub<RDM<'a, T, SC, D>> for RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;
@@ -414,7 +634,7 @@ where
 impl<'a, T, SC, D> Sub<RDM<'a, T, SC, D>> for &RDM<'a, T, SC, D>
 where
     T: ComplexFloat + Lapack,
-    SC: StructureConstraint + fmt::Display,
+    SC: StructureConstraint + fmt::Display + Clone,
     D: Dimension,
 {
     type Output = RDM<'a, T, SC, D>;

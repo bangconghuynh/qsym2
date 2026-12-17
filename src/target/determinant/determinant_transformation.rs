@@ -1,6 +1,5 @@
 //! Implementation of symmetry transformations for Slater determinants.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::ops::Mul;
 
@@ -224,7 +223,7 @@ impl<'a> SpinUnitaryTransformable for SlaterDeterminant<'a, f64, SpinConstraint>
                         // Negative identity spin rotation
                         self.coefficients
                             .iter_mut()
-                            .for_each(|coeff| *coeff = -coeff.clone());
+                            .for_each(|coeff| *coeff *= -1.0);
                         Ok(self)
                     } else if approx::relative_eq!(
                         (&rdmat - &dmat_y).map(|x| x.abs().powi(2)).sum().sqrt(),
@@ -276,20 +275,12 @@ impl<'a> SpinUnitaryTransformable for SlaterDeterminant<'a, f64, SpinConstraint>
                         ));
                     }
 
-                    let nspatial_set = self
-                        .baos
-                        .iter()
-                        .map(|bao| bao.n_funcs())
-                        .collect::<HashSet<usize>>();
-                    if nspatial_set.len() != 1 {
-                        return Err(TransformationError("Both explicit components in the generalised spin constraint must have the same number of spatial AO basis functions.".to_string()));
+                    if !self.baos.iter().all_equal() {
+                        return Err(TransformationError(
+                            "Spin transformations with generalised spin constraint require identical `BasisAngularOrder`s for all explicit components.".to_string(),
+                        ));
                     }
-                    let nspatial = *nspatial_set.iter().next().ok_or_else(|| {
-                        TransformationError(
-                            "Unable to obtain the number of spatial AO basis functions."
-                                .to_string(),
-                        )
-                    })?;
+                    let nspatial = self.baos[0].n_funcs();
                     let new_coefficients = self
                         .coefficients
                         .iter()
@@ -300,7 +291,7 @@ impl<'a> SpinUnitaryTransformable for SlaterDeterminant<'a, f64, SpinConstraint>
                                 let t_a_coeff = &a_coeff * rdmat[[0, 0]] + &b_coeff * rdmat[[0, 1]];
                                 let t_b_coeff = &a_coeff * rdmat[[1, 0]] + &b_coeff * rdmat[[1, 1]];
                                 concatenate(Axis(0), &[t_a_coeff.view(), t_b_coeff.view()]).expect(
-                                    "Unable to concatenate the transformed rows for the various shells.",
+                                    "Unable to concatenate the transformed blocks for the various spin components.",
                                 )
                             } else {
                                 let b_coeff = old_coeff.slice(s![0..nspatial, ..]).to_owned();
@@ -308,7 +299,7 @@ impl<'a> SpinUnitaryTransformable for SlaterDeterminant<'a, f64, SpinConstraint>
                                 let t_a_coeff = &a_coeff * rdmat[[0, 0]] + &b_coeff * rdmat[[0, 1]];
                                 let t_b_coeff = &a_coeff * rdmat[[1, 0]] + &b_coeff * rdmat[[1, 1]];
                                 concatenate(Axis(0), &[t_b_coeff.view(), t_a_coeff.view()]).expect(
-                                    "Unable to concatenate the transformed rows for the various shells.",
+                                    "Unable to concatenate the transformed blocks for the various spin components.",
                                 )
                             }
                         })
@@ -470,19 +461,12 @@ where
                     panic!("Only two-component spinor transformations are supported for now.");
                 }
 
-                let nspatial_set = self
-                    .baos
-                    .iter()
-                    .map(|bao| bao.n_funcs())
-                    .collect::<HashSet<usize>>();
-                if nspatial_set.len() != 1 {
-                    return Err(TransformationError("Both explicit components in the generalised spin constraint must have the same number of spatial AO basis functions.".to_string()));
+                if !self.baos.iter().all_equal() {
+                    return Err(TransformationError(
+                        "Spin transformations with generalised spin constraint require identical `BasisAngularOrder`s for all explicit components.".to_string(),
+                    ));
                 }
-                let nspatial = *nspatial_set.iter().next().ok_or_else(|| {
-                    TransformationError(
-                        "Unable to obtain the number of spatial AO basis functions.".to_string(),
-                    )
-                })?;
+                let nspatial = self.baos[0].n_funcs();
 
                 let new_coefficients = self
                     .coefficients
