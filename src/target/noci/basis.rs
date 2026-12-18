@@ -360,20 +360,23 @@ where
             && let Some(ref occupation_patterns) = self.occupation_patterns
         {
             let reference_occs = reference.occupations();
-            if occupation_patterns.iter().all(|occs| {
+            if !occupation_patterns.iter().all(|occs| {
                 occs.len() == reference_occs.len()
                     && occs
                         .iter()
                         .zip(reference_occs)
                         .all(|(occ, reference_occ)| occ.shape() == reference_occ.shape())
             }) {
-                Ok(())
-            } else {
-                Err("Inconsistent occupation patterns.".to_string())
+                let msg = "Inconsistent occupation patterns.";
+                log::error!("{msg}");
+                return Err(msg.to_string());
             }
         } else {
-            Err("Missing `reference` or `occupation_patterns`.".to_string())
+            let msg = "Missing `reference` or `occupation_patterns`.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
+        Ok(())
     }
 }
 

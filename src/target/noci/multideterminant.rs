@@ -101,40 +101,43 @@ where
             .coefficients
             .as_ref()
             .ok_or("No coefficients found.".to_string())?;
-        let nbasis = basis.n_items() == coefficients.len();
-        if !nbasis {
-            log::error!(
-                "The number of coefficients does not match the number of basis determinants."
-            );
+
+        // number of basis determinants check
+        if basis.n_items() != coefficients.len() {
+            let msg = "The number of coefficients does not match the number of basis determinants.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
-        let complex_symmetric = basis
+        // complex symmetric check
+        if basis
             .iter()
             .map(|det_res| det_res.map(|det| det.complex_symmetric()))
             .collect::<Result<HashSet<_>, _>>()
             .map_err(|err| err.to_string())?
             .len()
-            == 1;
-        if !complex_symmetric {
-            log::error!("Inconsistent complex-symmetric flag across basis determinants.");
+            != 1
+        {
+            let msg = "Inconsistent complex-symmetric flag across basis determinants.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
-        let structcons_check = basis
+        // structure constraint check
+        if basis
             .iter()
             .map(|det_res| det_res.map(|det| det.structure_constraint().clone()))
             .collect::<Result<HashSet<_>, _>>()
             .map_err(|err| err.to_string())?
             .len()
-            == 1;
-        if !structcons_check {
-            log::error!("Inconsistent spin constraints across basis determinants.");
+            != 1
+        {
+            let msg = "Inconsistent structure constraints across basis determinants.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
-        if nbasis && structcons_check && complex_symmetric {
-            Ok(())
-        } else {
-            Err("Multi-determinant wavefunction validation failed.".to_string())
-        }
+        Ok(())
     }
 
     /// Retrieves the consistent complex-symmetric flag from the basis determinants.

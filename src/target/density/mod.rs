@@ -81,17 +81,19 @@ where
         let num_dens = structure_constraint.n_coefficient_matrices()
             * structure_constraint.n_explicit_comps_per_coefficient_matrix();
         if densities.len() != num_dens {
-            Err(format!(
+            let msg = format!(
                 "{} {} expected in structure constraint {}, but {} found.",
                 num_dens,
-                structure_constraint,
                 if num_dens == 1 {
                     "density"
                 } else {
                     "densities"
                 },
+                structure_constraint,
                 densities.len()
-            ))
+            );
+            log::error!("{msg}");
+            Err(msg)
         } else {
             Ok(())
         }
@@ -234,21 +236,23 @@ where
         let structure_constraint = self
             .structure_constraint
             .as_ref()
-            .ok_or("No spin constraint found.".to_string())?;
+            .ok_or("No structure constraint found.".to_string())?;
         let num_dens = structure_constraint.n_coefficient_matrices()
             * structure_constraint.n_explicit_comps_per_coefficient_matrix();
         if densities.len() != num_dens {
-            Err(format!(
+            let msg = format!(
                 "{} {} expected in structure constraint {}, but {} found.",
                 num_dens,
-                structure_constraint,
                 if num_dens == 1 {
                     "density"
                 } else {
                     "densities"
                 },
+                structure_constraint,
                 densities.len()
-            ))
+            );
+            log::error!("{msg}");
+            Err(msg)
         } else {
             Ok(())
         }
@@ -312,29 +316,24 @@ where
             .as_ref()
             .ok_or("No density matrices found.".to_string())?;
 
-        let denmat_shape = density_matrix.shape() == [nbas, nbas];
-        if !denmat_shape {
-            log::error!(
+        if density_matrix.shape() != [nbas, nbas] {
+            let msg = format!(
                 "The density matrix dimensions ({:?}) are incompatible with the basis ({nbas} {}).",
                 density_matrix.shape(),
                 if nbas != 1 { "functions" } else { "function" }
             );
+            log::error!("{msg}");
+            return Err(msg);
         }
 
         let mol = self.mol.ok_or("No molecule found.".to_string())?;
-        let natoms = mol.atoms.len() == bao.n_atoms();
-        if !natoms {
-            log::error!(
-                "The number of atoms in the molecule does not match the number of local sites in the basis."
-            );
+        if mol.atoms.len() != bao.n_atoms() {
+            let msg = "The number of atoms in the molecule does not match the number of local sites in the basis.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
-        if denmat_shape && natoms {
-            Ok(())
-        } else {
-            Err(format!(
-                "Density validation failed: `denmat_shape`: {denmat_shape}, `natoms`: {natoms}"
-            ))
-        }
+
+        Ok(())
     }
 }
 
@@ -441,10 +440,7 @@ where
         write!(
             f,
             "Density[density matrix of dimensions {}]",
-            self.density_matrix
-                .shape()
-                .into_iter()
-                .join("×")
+            self.density_matrix.shape().into_iter().join("×")
         )?;
         Ok(())
     }
@@ -461,10 +457,7 @@ where
         write!(
             f,
             "Density[density matrix of dimensions {}]",
-            self.density_matrix
-                .shape()
-                .into_iter()
-                .join("×")
+            self.density_matrix.shape().into_iter().join("×")
         )?;
         Ok(())
     }

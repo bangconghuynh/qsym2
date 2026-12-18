@@ -108,69 +108,70 @@ where
             .baos
             .as_ref()
             .ok_or("No `BasisAngularOrder`s found.".to_string())?;
-        let baos_length_check = baos.len() == structcons.n_explicit_comps_per_coefficient_matrix();
-        if !baos_length_check {
-            log::error!(
-                "The number of `BasisAngularOrder`s provided does not match the number of explicit components per coefficient matrix."
-            );
+
+        // baos length check
+        if baos.len() != structcons.n_explicit_comps_per_coefficient_matrix() {
+            let msg = "The number of `BasisAngularOrder`s provided does not match the number of explicit components per coefficient matrix.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
+        // coefficients length check
         let nbas_tot = baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
         let coefficients = self
             .coefficients
             .as_ref()
             .ok_or("No coefficients found.".to_string())?;
-        let coefficients_length_check = if coefficients.len() != structcons.n_coefficient_matrices()
-        {
-            log::error!(
+        if coefficients.len() != structcons.n_coefficient_matrices() {
+            let msg = format!(
                 "Unexpected number of coefficient matrices: {} found, but {} expected for the structure constraint {}.",
                 coefficients.len(),
                 structcons.n_coefficient_matrices(),
                 structcons
             );
-            false
-        } else {
-            true
-        };
-        let coefficients_shape_check = {
-            let nrows = nbas_tot;
-            if !coefficients.iter().all(|c| c.shape()[0] == nrows) {
-                log::error!(
-                    "Unexpected shapes of coefficient matrices: {} {} expected for all coefficient matrices, but {} found.",
-                    nrows,
-                    if nrows == 1 { "row" } else { "rows" },
-                    coefficients
-                        .iter()
-                        .map(|c| c.shape()[0].to_string())
-                        .join(", ")
-                );
-                false
-            } else {
-                true
-            }
+            log::error!("{msg}");
+            return Err(msg);
         };
 
+        // coefficients shape check
+        let nrows = nbas_tot;
+        if !coefficients.iter().all(|c| c.shape()[0] == nrows) {
+            let msg = format!(
+                "Unexpected shapes of coefficient matrices: {} {} expected for all coefficient matrices, but {} found.",
+                nrows,
+                if nrows == 1 { "row" } else { "rows" },
+                coefficients
+                    .iter()
+                    .map(|c| c.shape()[0].to_string())
+                    .join(", ")
+            );
+            log::error!("{msg}");
+            return Err(msg);
+        };
+
+        // occupations length check
         let occupations = self
             .occupations
             .as_ref()
             .ok_or("No occupations found.".to_string())?;
-        let occupations_length_check = if occupations.len() != structcons.n_coefficient_matrices() {
-            log::error!(
+        if occupations.len() != structcons.n_coefficient_matrices() {
+            let msg = format!(
                 "Unexpected number of occupation vectors: {} found, but {} expected for the structure constraint {}.",
                 occupations.len(),
                 structcons.n_coefficient_matrices(),
                 structcons
             );
-            false
-        } else {
-            true
+            log::error!("{msg}");
+            return Err(msg);
         };
-        let occupations_shape_check = if !occupations
+
+        // occupations shape check
+        if !occupations
             .iter()
             .zip(coefficients.iter())
             .all(|(o, c)| o.len() == c.shape()[1])
         {
-            log::error!(
+            let msg = format!(
                 "Mismatched occupations and numbers of orbitals: {}",
                 occupations
                     .iter()
@@ -178,45 +179,57 @@ where
                     .map(|(o, c)| format!("{} vs. {}", o.len(), c.shape()[1]))
                     .join(", ")
             );
-            false
-        } else {
-            true
+            log::error!("{msg}");
+            return Err(msg);
         };
 
+        // mo energies check
+        if let Some(mo_energies) = self.mo_energies.as_ref().and_then(|moes| moes.as_ref()) {
+            if mo_energies.len() != coefficients.len() {
+                let msg = format!(
+                    "Unexpected number of MO energy vectors: {} found, but {} expected.",
+                    mo_energies.len(),
+                    coefficients.len()
+                );
+                log::error!("{msg}");
+                return Err(msg);
+            }
+            if !mo_energies
+                .iter()
+                .zip(coefficients.iter())
+                .all(|(mo_e, c)| mo_e.len() == c.shape()[1])
+            {
+                let msg = format!(
+                    "Mismatched MO energies and numbers of orbitals: {}",
+                    mo_energies
+                        .iter()
+                        .zip(coefficients.iter())
+                        .map(|(o, c)| format!("{} vs. {}", o.len(), c.shape()[1]))
+                        .join(", ")
+                );
+                log::error!("{msg}");
+                return Err(msg);
+            }
+        }
+
+        // number of atoms check
         let mol = self.mol.ok_or("No molecule found.".to_string())?;
         let natoms_set = baos.iter().map(|bao| bao.n_atoms()).collect::<HashSet<_>>();
         if natoms_set.len() != 1 {
-            return Err("Inconsistent numbers of atoms between `BasisAngularOrder`s of different explicit components.".to_string());
+            let msg = "Inconsistent numbers of atoms between `BasisAngularOrder`s of different explicit components.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         };
         let n_atoms = natoms_set.iter().next().ok_or_else(|| {
             "Unable to retrieve the number of atoms from the `BasisAngularOrder`s.".to_string()
         })?;
-        let natoms_check = mol.atoms.len() == *n_atoms;
-        if !natoms_check {
-            log::error!(
-                "The number of atoms in the molecule does not match the number of local sites in the basis."
-            );
+        if mol.atoms.len() != *n_atoms {
+            let msg = "The number of atoms in the molecule does not match the number of local sites in the basis.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
-        if baos_length_check
-            && coefficients_length_check
-            && coefficients_shape_check
-            && occupations_length_check
-            && occupations_shape_check
-            && natoms_check
-        {
-            Ok(())
-        } else {
-            Err(format!(
-                "Slater determinant validation failed:
-                    baos_length ({baos_length_check}),
-                    coefficients_length ({coefficients_length_check}),
-                    coefficients_shape ({coefficients_shape_check}),
-                    occupations_length ({occupations_length_check}),
-                    occupations_shape ({occupations_shape_check}),
-                    natoms ({natoms_check})."
-            ))
-        }
+        Ok(())
     }
 }
 

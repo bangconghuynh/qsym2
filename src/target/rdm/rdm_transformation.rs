@@ -249,35 +249,35 @@ where
                         max_relative = 1e-14,
                     ) {
                         // π-rotation about y-axis, effectively spin-flip
-                        let signs = self
-                            .unrestricted_spin_patterns
-                            .as_ref()
-                            .map(|spinss| {
-                                spinss
+                        let spinss = self.unrestricted_spin_patterns.as_ref().ok_or_else(|| {
+                            TransformationError("No unrestricted spin patterns found.".to_string())
+                        })?;
+                        if !spinss.iter().all(|spins| {
+                            spins
+                                .iter()
+                                .all(|&(twoj, twomj)| twoj == 1 && (twomj == 1 || twomj == -1))
+                        }) {
+                            return Err(TransformationError("Unexpected `twoj` and/or `twomj` values for unrestricted spin constraint with two spin spaces.".to_string()));
+                        }
+
+                        let signs = spinss
+                            .iter()
+                            .map(|spins| {
+                                spins
                                     .iter()
-                                    .map(|spins| {
-                                        spins
-                                            .iter()
-                                            .map(|(twoj, twomj)| {
-                                                // (-1)^{j-m}
-                                                let twoj_i8 = i8::try_from(*twoj).expect(
-                                                    "Unable to convert `twoj` from `u8` to `i8`.",
-                                                );
-                                                if ((twoj_i8 - twomj) / 2) % 2 == 0 {
-                                                    1i8
-                                                } else {
-                                                    -1i8
-                                                }
-                                            })
-                                            .product::<i8>()
+                                    .map(|(twoj, twomj)| {
+                                        // (-1)^{j-m}
+                                        let twoj_i8 = i8::try_from(*twoj)
+                                            .expect("Unable to convert `twoj` from `u8` to `i8`.");
+                                        if ((twoj_i8 - twomj) / 2) % 2 == 0 {
+                                            1i8
+                                        } else {
+                                            -1i8
+                                        }
                                     })
-                                    .collect_vec()
+                                    .product::<i8>()
                             })
-                            .ok_or_else(|| {
-                                TransformationError(
-                                    "No unrestricted spin patterns found.".to_string(),
-                                )
-                            })?;
+                            .collect_vec();
                         self.rdms.iter_mut().zip(signs).for_each(|(rdm, sign)| {
                             if sign == -1 {
                                 *rdm = -rdm.clone();
@@ -305,35 +305,35 @@ where
                         max_relative = 1e-14,
                     ) {
                         // 3π-rotation about y-axis, effectively negative spin-flip
-                        let signs = self
-                            .unrestricted_spin_patterns
-                            .as_ref()
-                            .map(|spinss| {
-                                spinss
+                        let spinss = self.unrestricted_spin_patterns.as_ref().ok_or_else(|| {
+                            TransformationError("No unrestricted spin patterns found.".to_string())
+                        })?;
+                        if !spinss.iter().all(|spins| {
+                            spins
+                                .iter()
+                                .all(|&(twoj, twomj)| twoj == 1 && (twomj == 1 || twomj == -1))
+                        }) {
+                            return Err(TransformationError("Unexpected `twoj` and/or `twomj` values for unrestricted spin constraint with two spin spaces.".to_string()));
+                        }
+
+                        let signs = spinss
+                            .iter()
+                            .map(|spins| {
+                                spins
                                     .iter()
-                                    .map(|spins| {
-                                        spins
-                                            .iter()
-                                            .map(|(twoj, twomj)| {
-                                                // (-1)^{2j} * (-1)^{j-m}
-                                                let twoj_i8 = i8::try_from(*twoj).expect(
-                                                    "Unable to convert `twoj` from `u8` to `i8`.",
-                                                );
-                                                if (twoj_i8 + (twoj_i8 - twomj) / 2) % 2 == 0 {
-                                                    1i8
-                                                } else {
-                                                    -1i8
-                                                }
-                                            })
-                                            .product::<i8>()
+                                    .map(|(twoj, twomj)| {
+                                        // (-1)^{2j} * (-1)^{j-m}
+                                        let twoj_i8 = i8::try_from(*twoj)
+                                            .expect("Unable to convert `twoj` from `u8` to `i8`.");
+                                        if (twoj_i8 + (twoj_i8 - twomj) / 2) % 2 == 0 {
+                                            1i8
+                                        } else {
+                                            -1i8
+                                        }
                                     })
-                                    .collect_vec()
+                                    .product::<i8>()
                             })
-                            .ok_or_else(|| {
-                                TransformationError(
-                                    "No unrestricted spin patterns found.".to_string(),
-                                )
-                            })?;
+                            .collect_vec();
                         self.rdms.iter_mut().zip(signs).for_each(|(rdm, sign)| {
                             if sign == -1 {
                                 *rdm = -rdm.clone();
@@ -512,33 +512,35 @@ where
                     max_relative = 1e-14,
                 ) {
                     // π-rotation about y-axis, effectively spin-flip
-                    let signs = self
-                        .unrestricted_spin_patterns
-                        .as_ref()
-                        .map(|spinss| {
-                            spinss
+                    let spinss = self.unrestricted_spin_patterns.as_ref().ok_or_else(|| {
+                        TransformationError("No unrestricted spin patterns found.".to_string())
+                    })?;
+                    if !spinss.iter().all(|spins| {
+                        spins
+                            .iter()
+                            .all(|&(twoj, twomj)| twoj == 1 && (twomj == 1 || twomj == -1))
+                    }) {
+                        return Err(TransformationError("Unexpected `twoj` and/or `twomj` values for unrestricted spin constraint with two spin spaces.".to_string()));
+                    }
+
+                    let signs = spinss
+                        .iter()
+                        .map(|spins| {
+                            spins
                                 .iter()
-                                .map(|spins| {
-                                    spins
-                                        .iter()
-                                        .map(|(twoj, twomj)| {
-                                            // (-1)^{j-m}
-                                            let twoj_i8 = i8::try_from(*twoj).expect(
-                                                "Unable to convert `twoj` from `u8` to `i8`.",
-                                            );
-                                            if ((twoj_i8 - twomj) / 2) % 2 == 0 {
-                                                1i8
-                                            } else {
-                                                -1i8
-                                            }
-                                        })
-                                        .product::<i8>()
+                                .map(|(twoj, twomj)| {
+                                    // (-1)^{j-m}
+                                    let twoj_i8 = i8::try_from(*twoj)
+                                        .expect("Unable to convert `twoj` from `u8` to `i8`.");
+                                    if ((twoj_i8 - twomj) / 2) % 2 == 0 {
+                                        1i8
+                                    } else {
+                                        -1i8
+                                    }
                                 })
-                                .collect_vec()
+                                .product::<i8>()
                         })
-                        .ok_or_else(|| {
-                            TransformationError("No unrestricted spin patterns found.".to_string())
-                        })?;
+                        .collect_vec();
                     self.rdms.iter_mut().zip(signs).for_each(|(rdm, sign)| {
                         if sign == -1 {
                             *rdm = -rdm.clone();
@@ -564,33 +566,35 @@ where
                     max_relative = 1e-14,
                 ) {
                     // 3π-rotation about y-axis, effectively negative spin-flip
-                    let signs = self
-                        .unrestricted_spin_patterns
-                        .as_ref()
-                        .map(|spinss| {
-                            spinss
+                    let spinss = self.unrestricted_spin_patterns.as_ref().ok_or_else(|| {
+                        TransformationError("No unrestricted spin patterns found.".to_string())
+                    })?;
+                    if !spinss.iter().all(|spins| {
+                        spins
+                            .iter()
+                            .all(|&(twoj, twomj)| twoj == 1 && (twomj == 1 || twomj == -1))
+                    }) {
+                        return Err(TransformationError("Unexpected `twoj` and/or `twomj` values for unrestricted spin constraint with two spin spaces.".to_string()));
+                    }
+
+                    let signs = spinss
+                        .iter()
+                        .map(|spins| {
+                            spins
                                 .iter()
-                                .map(|spins| {
-                                    spins
-                                        .iter()
-                                        .map(|(twoj, twomj)| {
-                                            // (-1)^{2j} * (-1)^{j-m}
-                                            let twoj_i8 = i8::try_from(*twoj).expect(
-                                                "Unable to convert `twoj` from `u8` to `i8`.",
-                                            );
-                                            if (twoj_i8 + (twoj_i8 - twomj) / 2) % 2 == 0 {
-                                                1i8
-                                            } else {
-                                                -1i8
-                                            }
-                                        })
-                                        .product::<i8>()
+                                .map(|(twoj, twomj)| {
+                                    // (-1)^{2j} * (-1)^{j-m}
+                                    let twoj_i8 = i8::try_from(*twoj)
+                                        .expect("Unable to convert `twoj` from `u8` to `i8`.");
+                                    if (twoj_i8 + (twoj_i8 - twomj) / 2) % 2 == 0 {
+                                        1i8
+                                    } else {
+                                        -1i8
+                                    }
                                 })
-                                .collect_vec()
+                                .product::<i8>()
                         })
-                        .ok_or_else(|| {
-                            TransformationError("No unrestricted spin patterns found.".to_string())
-                        })?;
+                        .collect_vec();
                     self.rdms.iter_mut().zip(signs).for_each(|(rdm, sign)| {
                         if sign == -1 {
                             *rdm = -rdm.clone();

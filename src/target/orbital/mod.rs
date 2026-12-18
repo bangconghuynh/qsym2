@@ -86,59 +86,64 @@ where
             .baos
             .as_ref()
             .ok_or("No `BasisAngularOrder`s found.".to_string())?;
-        let baos_length_check = baos.len() == structcons.n_explicit_comps_per_coefficient_matrix();
-        if !baos_length_check {
-            log::error!(
-                "The number of `BasisAngularOrder`s provided does not match the number of explicit components per coefficient matrix."
-            );
+
+        // baos length check
+        if baos.len() != structcons.n_explicit_comps_per_coefficient_matrix() {
+            let msg = "The number of `BasisAngularOrder`s provided does not match the number of explicit components per coefficient matrix.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
         let nbas_tot = baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
+        let nrows = nbas_tot;
         let coefficients = self
             .coefficients
             .as_ref()
             .ok_or("No coefficients found.".to_string())?;
 
-        let coefficients_shape_check = {
-            let nrows = nbas_tot;
-            if !coefficients.shape()[0] == nrows {
-                log::error!(
-                    "Unexpected shapes of coefficient vector: {} {} expected, but {} found.",
-                    nrows,
-                    if nrows == 1 { "row" } else { "rows" },
-                    coefficients.shape()[0],
-                );
-                false
-            } else {
-                true
-            }
+        // coefficients shape check
+        if coefficients.shape()[0] != nrows {
+            let msg = format!(
+                "Unexpected shapes of coefficient vector: {} {} expected, but {} found.",
+                nrows,
+                if nrows == 1 { "row" } else { "rows" },
+                coefficients.shape()[0],
+            );
+            log::error!("{msg}");
+            return Err(msg);
         };
 
+        // component index check
+        let comp_i = self
+            .component_index
+            .ok_or("No component index found.".to_string())?;
+        if comp_i >= structcons.n_coefficient_matrices() {
+            let msg = format!(
+                "The component index `{comp_i}` must be less than the number of coefficient matrices expected, `{}`.",
+                structcons.n_coefficient_matrices()
+            );
+            log::error!("{msg}");
+            return Err(msg);
+        }
+
+        // number of atoms check
         let mol = self.mol.ok_or("No molecule found.".to_string())?;
         let natoms_set = baos.iter().map(|bao| bao.n_atoms()).collect::<HashSet<_>>();
         if natoms_set.len() != 1 {
-            return Err("Inconsistent numbers of atoms between `BasisAngularOrder`s of different explicit components.".to_string());
+            let msg = "Inconsistent numbers of atoms between `BasisAngularOrder`s of different explicit components.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         };
         let n_atoms = natoms_set.iter().next().ok_or_else(|| {
             "Unable to retrieve the number of atoms from the `BasisAngularOrder`s.".to_string()
         })?;
-        let natoms_check = mol.atoms.len() == *n_atoms;
-        if !natoms_check {
-            log::error!(
-                "The number of atoms in the molecule does not match the number of local sites in the basis."
-            );
+        if mol.atoms.len() != *n_atoms {
+            let msg = "The number of atoms in the molecule does not match the number of local sites in the basis.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
-        if baos_length_check && coefficients_shape_check && natoms_check {
-            Ok(())
-        } else {
-            Err(format!(
-                "Molecular orbital validation failed:
-                    baos_length ({baos_length_check}),
-                    coefficients_shape ({coefficients_shape_check}),
-                    natoms ({natoms_check})."
-            ))
-        }
+        Ok(())
     }
 }
 

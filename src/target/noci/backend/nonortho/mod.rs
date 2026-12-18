@@ -76,32 +76,33 @@ impl<T: ComplexFloat> LowdinPairedCoefficientsBuilder<T> {
             .lowdin_overlaps
             .as_ref()
             .ok_or("Löwdin overlaps not set.".to_string())?;
-        let zero_indices = self
-            .zero_indices
-            .as_ref()
-            .ok_or("Indices of zero Löwdin overlaps not set.".to_string())?;
 
-        if paired_cw.shape() == paired_cx.shape() {
-            let lowdin_dim = paired_cw.shape()[1];
-            if lowdin_dim == lowdin_overlaps.len() {
-                if zero_indices.iter().all(|i| *i < lowdin_dim) {
-                    Ok(())
+        if let Some(zero_indices) = self.zero_indices.as_ref() {
+            if paired_cw.shape() == paired_cx.shape() {
+                let lowdin_dim = paired_cw.shape()[1];
+                if lowdin_dim == lowdin_overlaps.len() {
+                    if !zero_indices.iter().all(|i| *i < lowdin_dim) {
+                        let msg = "Some indices of zero Löwdin overlaps are out-of-bound!";
+                        log::error!("{msg}");
+                        return Err(msg.to_string());
+                    }
                 } else {
-                    Err("Some indices of zero Löwdin overlaps are out-of-bound!".to_string())
+                    let msg = "Inconsistent number of Löwdin-paired orbitals and Löwdin overlaps.";
+                    log::error!("{msg}");
+                    return Err(msg.to_string());
                 }
             } else {
-                Err(
-                    "Inconsistent number of Löwdin-paired orbitals and Löwdin overlaps."
-                        .to_string(),
-                )
+                let msg = format!(
+                    "Inconsistent shapes between `paired_cw` ({:?}) and `paired_cx` ({:?}).",
+                    paired_cw.shape(),
+                    paired_cx.shape()
+                );
+                log::error!("{msg}");
+                return Err(msg);
             }
-        } else {
-            Err(format!(
-                "Inconsistent shapes between `paired_cw` ({:?}) and `paired_cx` ({:?}).",
-                paired_cw.shape(),
-                paired_cx.shape()
-            ))
         }
+
+        Ok(())
     }
 
     fn default_zero_indices(&self) -> Result<IndexSet<usize>, String> {

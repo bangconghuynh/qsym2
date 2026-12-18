@@ -56,16 +56,12 @@ where
             .as_ref()
             .ok_or("No coefficients found.".to_string())?;
         let mol = self.mol.ok_or("No molecule found.".to_string())?;
-        let natoms = 3 * mol.atoms.len() == coefficients.len();
-        if !natoms {
-            log::error!("The number of coefficients for this vibrational coordinate does not match the number of atoms in the molecule.");
+        if 3 * mol.atoms.len() != coefficients.len() {
+            let msg = "The number of coefficients for this vibrational coordinate does not match the number of atoms in the molecule.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
-
-        if natoms {
-            Ok(())
-        } else {
-            Err("Vibrational coordinate validation failed.".to_string())
-        }
+        Ok(())
     }
 }
 
@@ -216,22 +212,22 @@ where
             .as_ref()
             .ok_or("No coefficients found.".to_string())?;
         let mol = self.mol.ok_or("No molecule found.".to_string())?;
-        let natoms = 3 * mol.atoms.len() == coefficients.nrows();
-        if !natoms {
-            log::error!("The number of coefficient components does not match the number of atoms in the molecule.");
+        if 3 * mol.atoms.len() != coefficients.nrows() {
+            let msg = "The number of coefficient components does not match the number of atoms in the molecule.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
         let frequencies = self
             .frequencies
             .as_ref()
             .ok_or("No frequencies found.".to_string())?;
-        let nfreqs = frequencies.len() == coefficients.ncols();
-
-        if natoms && nfreqs {
-            Ok(())
-        } else {
-            Err("Vibrational coordinate collection validation failed.".to_string())
+        if frequencies.len() != coefficients.ncols() {
+            let msg = "The number of coefficient columns does not match the number of frequencies supplied.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
+        Ok(())
     }
 }
 

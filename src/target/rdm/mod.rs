@@ -18,6 +18,9 @@ use crate::permutation::{Permutation, permute_inplace};
 
 mod rdm_transformation;
 
+#[cfg(test)]
+mod rdm_tests;
+
 /// Structure to manage reduced density matrices (RDMs) in atomic-orbital bases.
 #[derive(Builder, Clone)]
 #[builder(build_fn(private, name = "build_unordered", validate = "Self::validate"))]
@@ -76,6 +79,7 @@ where
             .map_err(|err| RDMBuilderError::from(err.to_string()))?;
         if let Some(spinss) = rdm.unrestricted_spin_patterns.as_ref() {
             if !spinss.iter().all_unique() {
+                log::error!("Unrestricted spin patterns are not all unique.");
                 return Err(RDMBuilderError::from(
                     "Unrestricted spin patterns are not all unique.".to_string(),
                 ));
@@ -93,11 +97,12 @@ where
             .baos
             .as_ref()
             .ok_or("No `BasisAngularOrder`s found.".to_string())?;
-        let baos_length_check = baos.len() == structcons.n_explicit_comps_per_coefficient_matrix();
-        if !baos_length_check {
-            log::error!(
-                "The number of `BasisAngularOrder`s provided does not match the number of explicit components in the RDM array."
-            );
+
+        // baos length check
+        if baos.len() != structcons.n_explicit_comps_per_coefficient_matrix() {
+            let msg = "The number of `BasisAngularOrder`s provided does not match the number of explicit components in the RDM array.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
         let nbas_tot = baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
@@ -105,67 +110,76 @@ where
             .rdms
             .as_ref()
             .ok_or("No RDM arrays found.".to_string())?;
-        let rdms_shape_check = {
-            rdms.iter().all(|rdm| {
-                if !rdm.shape().iter().all(|n| *n == nbas_tot) {
-                    log::error!(
-                        "Unexpected shapes of RDM array: {nbas_tot} expected for each dimension, but {} found.",
-                        rdm.shape().into_iter().join("×")
-                    );
-                    false
-                } else if rdm.ndim() % 2 != 0 {
-                    log::error!(
-                        "Each RDM array must have an even number of dimensions, but {} found.",
-                        rdm.ndim()
-                    );
-                    false
-                } else {
-                    true
-                }
-            })
-        };
 
+        // RDM shape checks
+        for rdm in rdms.iter() {
+            if !rdm.shape().iter().all(|n| *n == nbas_tot) {
+                let msg = format!(
+                    "Unexpected shapes of RDM array: {nbas_tot} expected for each dimension, but {} found.",
+                    rdm.shape().into_iter().join("×")
+                );
+                log::error!("{msg}");
+                return Err(msg);
+            } else if rdm.ndim() % 2 != 0 {
+                let msg = format!(
+                    "Each RDM array must have an even number of dimensions, but {} found.",
+                    rdm.ndim()
+                );
+                log::error!("{msg}");
+                return Err(msg);
+            }
+        }
+
+        // Spin pattern checks
         let unrestricted_spin_patterns = self.unrestricted_spin_patterns.clone().flatten();
-        let unrestricted_spin_patterns_check = if let Some(spinss) = unrestricted_spin_patterns {
-            spinss.len() == rdms.len()
-                && spinss
-                    .iter()
-                    .zip(rdms.iter())
-                    .all(|(spins, rdm)| spins.len() == rdm.ndim())
-                && spinss.iter().all_unique()
-        } else {
-            // Only when there is only one coefficient matrix, and hence one spin component,
-            // are the spin patterns not required.
-            structcons.n_coefficient_matrices() == 1 && rdms.len() == 1
+        if let Some(spinss) = unrestricted_spin_patterns.as_ref() {
+            if structcons.n_coefficient_matrices() == 1 {
+                let msg = format!(
+                    "No spin patterns should be provided for {structcons} with `n_coefficient_matrices = 1`."
+                );
+                log::error!("{msg}");
+                return Err(msg);
+            } else if spinss.len() != rdms.len() {
+                let msg = "Inconsistent number of spin patterns and RDM arrays.";
+                log::error!("{msg}");
+                return Err(msg.to_string());
+            } else if !spinss
+                .iter()
+                .zip(rdms.iter())
+                .all(|(spins, rdm)| spins.len() == rdm.ndim())
+            {
+                let msg = "Some spin patterns do not match the RDM dimensions.";
+                log::error!("{msg}");
+                return Err(msg.to_string());
+            } else if !spinss.iter().all_unique() {
+                let msg = "Spin patterns are not all unique.";
+                log::error!("{msg}");
+                return Err(msg.to_string());
+            }
+        } else if !(structcons.n_coefficient_matrices() == 1 && rdms.len() == 1) {
+            let msg = "Multiple RDM arrays provided or expected, but no spin patterns provided.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         };
 
+        // Number of atoms check
         let mol = self.mol.ok_or("No molecule found.".to_string())?;
         let natoms_set = baos.iter().map(|bao| bao.n_atoms()).collect::<HashSet<_>>();
         if natoms_set.len() != 1 {
-            return Err("Inconsistent numbers of atoms between `BasisAngularOrder`s of different explicit components.".to_string());
+            let msg = "Inconsistent numbers of atoms between `BasisAngularOrder`s of different explicit components.";
+            log::error!("{msg}",);
+            return Err(msg.to_string());
         };
         let n_atoms = natoms_set.iter().next().ok_or_else(|| {
             "Unable to retrieve the number of atoms from the `BasisAngularOrder`s.".to_string()
         })?;
-        let natoms_check = mol.atoms.len() == *n_atoms;
-        if !natoms_check {
-            log::error!(
-                "The number of atoms in the molecule does not match the number of local sites in the basis."
-            );
+        if mol.atoms.len() != *n_atoms {
+            let msg = "The number of atoms in the molecule does not match the number of local sites in the basis.";
+            log::error!("{msg}");
+            return Err(msg.to_string());
         }
 
-        if unrestricted_spin_patterns_check && baos_length_check && rdms_shape_check && natoms_check
-        {
-            Ok(())
-        } else {
-            Err(format!(
-                "RDM validation failed:
-                    unrestricted_spin_patterns ({unrestricted_spin_patterns_check}),
-                    baos_length ({baos_length_check}),
-                    rdms_shape ({rdms_shape_check}),
-                    natoms ({natoms_check})."
-            ))
-        }
+        Ok(())
     }
 }
 
