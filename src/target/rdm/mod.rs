@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
-use std::ops::{Add, Sub};
+use std::ops::{Add, Neg, Sub};
 
 use derive_builder::Builder;
 use itertools::Itertools;
@@ -238,6 +238,8 @@ where
         self.unrestricted_spin_patterns.as_ref()
     }
 
+    /// Reorders RDM arrays, and permutes axes of each RDM array, so that their unrestricted spin
+    /// patterns are in canonical order.
     pub fn reorder_rdms_by_unrestricted_spin_patterns(
         &mut self,
     ) -> Result<&mut Self, anyhow::Error> {
@@ -256,6 +258,9 @@ where
                     .iter()
                     .map(|&(twoj, twom)| (twoj, -twom))
                     .collect_vec();
+                // βαα...|αβα... -> ααβ...|αβα...
+                // Particles with the same spin in the unconjugated part will be tie-broken by their
+                // spins in the conjugated part.
                 unconjugated_indices.sort_by_key(|&i| (spins_negj[i], spins_negj[i + half_dim]));
                 let conjugated_indices = unconjugated_indices
                     .iter()
@@ -655,5 +660,44 @@ where
 
     fn sub(self, rhs: RDM<'a, T, SC, D>) -> Self::Output {
         self - &rhs
+    }
+}
+
+// ---
+// Neg
+// ---
+impl<'a, T, SC, D> Neg for &RDM<'a, T, SC, D>
+where
+    T: ComplexFloat + Lapack,
+    SC: StructureConstraint + fmt::Display + Clone,
+    D: Dimension,
+{
+    type Output = RDM<'a, T, SC, D>;
+
+    fn neg(self) -> Self::Output {
+        RDM::builder()
+            .structure_constraint(self.structure_constraint.clone())
+            .rdms(self.rdms.iter().map(|rdm| -rdm.clone()).collect_vec())
+            .unrestricted_spin_patterns(self.unrestricted_spin_patterns.clone())
+            .baos(self.baos.clone())
+            .mol(self.mol)
+            .complex_symmetric(self.complex_symmetric)
+            .complex_conjugated(false)
+            .threshold(self.threshold)
+            .build()
+            .expect("Unable to subtract two RDMs.")
+    }
+}
+
+impl<'a, T, SC, D> Neg for RDM<'a, T, SC, D>
+where
+    T: ComplexFloat + Lapack,
+    SC: StructureConstraint + fmt::Display + Clone,
+    D: Dimension,
+{
+    type Output = RDM<'a, T, SC, D>;
+
+    fn neg(self) -> Self::Output {
+        -&self
     }
 }
