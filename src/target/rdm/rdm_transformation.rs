@@ -983,7 +983,7 @@ where
 
         // tmat = P·T(original basis), which is identical to T(permuted basis)·P.
         // We use T(original basis) since we have passed `perm=None` to
-        // `assemble_spinor_rotation_3d_matrices`.
+        // `assemble_spinor_rotation_matrices`.
         let tmat = pmat_full.dot(&tmat_full);
         let tmat_t = tmat.t().as_standard_layout().into_owned();
         let tmat_h = tmat_t.map(|v| v.conj()).as_standard_layout().into_owned();

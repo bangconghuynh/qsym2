@@ -570,7 +570,7 @@ pub(crate) fn generate_permutation_matrix_by_atoms(
         .image()
         .iter()
         .enumerate()
-        .map(|(dest_i, source_i)| {
+        .for_each(|(dest_i, source_i)| {
             let (source_shell_min, source_shell_max) = atom_boundary_indices[*source_i];
             let (dest_shell_min, dest_shell_max) = permuted_atom_boundary_indices[dest_i];
             permutation_matrix
@@ -580,9 +580,7 @@ pub(crate) fn generate_permutation_matrix_by_atoms(
                 ])
                 .diag_mut()
                 .fill(true);
-            Ok::<(), anyhow::Error>(())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+        });
     Ok(permutation_matrix)
 }
 
