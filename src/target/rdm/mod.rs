@@ -344,7 +344,7 @@ where
 impl<'a, T, SC, D> PartialEq for RDM<'a, T, SC, D>
 where
     T: ComplexFloat<Real = f64> + Lapack,
-    SC: StructureConstraint + fmt::Display + Clone,
+    SC: StructureConstraint + fmt::Display + Clone + PartialEq,
     D: Dimension,
 {
     fn eq(&self, other: &Self) -> bool {
@@ -378,7 +378,11 @@ where
                     max_relative = thresh,
                 )
             });
-        self.baos == other.baos && self.mol == other.mol && rdms_eq && spin_patterns_eq
+        self.structure_constraint == other.structure_constraint
+            && self.baos == other.baos
+            && self.mol == other.mol
+            && rdms_eq
+            && spin_patterns_eq
     }
 }
 
@@ -388,7 +392,7 @@ where
 impl<'a, T, SC, D> Eq for RDM<'a, T, SC, D>
 where
     T: ComplexFloat<Real = f64> + Lapack,
-    SC: StructureConstraint + fmt::Display + Clone,
+    SC: StructureConstraint + fmt::Display + Clone + PartialEq,
     D: Dimension,
 {
 }

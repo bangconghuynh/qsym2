@@ -42,7 +42,7 @@ where
         rmat: &Array2<f64>,
         perm: Option<&Permutation<usize>>,
     ) -> Result<&mut Self, TransformationError> {
-        let tmatss: Vec<Vec<Array2<T>>> = assemble_sh_rotation_3d_matrices(&self.baos, rmat, perm)
+        let tmatss: Vec<Vec<Array2<T>>> = assemble_sh_rotation_3d_matrices(&self.baos, rmat, None)
             .map_err(|err| TransformationError(err.to_string()))?
             .iter()
             .map(|tmats| {
@@ -116,7 +116,10 @@ where
                     .assign(&pmat);
             });
 
-        let tmat = tmat_full.dot(&pmat_full);
+        // tmat = P·T(original basis), which is identical to T(permuted basis)·P.
+        // We use T(original basis) since we have passed `perm=None` to
+        // `assemble_sh_rotation_3d_matrices`.
+        let tmat = pmat_full.dot(&tmat_full);
         let tmat_t = tmat.t().as_standard_layout().into_owned();
 
         let rdms = self
@@ -906,7 +909,7 @@ where
     ) -> Result<&mut Self, TransformationError> {
         let perm = self.sym_permute_sites_spatial(symop)?;
         let tmatss: Vec<Vec<Array2<Complex<f64>>>> =
-            assemble_spinor_rotation_matrices(&self.baos, symop, Some(&perm))
+            assemble_spinor_rotation_matrices(&self.baos, symop, None)
                 .map_err(|err| TransformationError(err.to_string()))?;
         let component_boundary_indices = self
             .baos
@@ -978,7 +981,10 @@ where
                     .assign(&pmat);
             });
 
-        let tmat = tmat_full.dot(&pmat_full);
+        // tmat = P·T(original basis), which is identical to T(permuted basis)·P.
+        // We use T(original basis) since we have passed `perm=None` to
+        // `assemble_spinor_rotation_3d_matrices`.
+        let tmat = pmat_full.dot(&tmat_full);
         let tmat_t = tmat.t().as_standard_layout().into_owned();
         let tmat_h = tmat_t.map(|v| v.conj()).as_standard_layout().into_owned();
 

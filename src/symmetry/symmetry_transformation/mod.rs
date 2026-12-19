@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt;
 
-use anyhow::{ensure, format_err};
+use anyhow::format_err;
 use itertools::Itertools;
 use nalgebra::Vector3;
 use ndarray::{Array, Array2, Axis, RemoveAxis, s};
@@ -548,7 +548,7 @@ where
 ///
 /// # Returns
 ///
-/// The permutation matrix.
+/// The permutation matrix, where the resulting rows follow the order of the permuted atoms.
 ///
 /// # Panics
 ///
@@ -562,19 +562,17 @@ pub(crate) fn generate_permutation_matrix_by_atoms(
         bao.n_atoms(),
         "The rank of permutation does not match the number of atoms in the basis."
     );
+    let pbao = bao.permute(atom_perm)?;
     let atom_boundary_indices = bao.atom_boundary_indices();
-    let mut permutation_matrix = Array2::<bool>::from_elem((bao.n_funcs(), bao.n_funcs()), false);
+    let permuted_atom_boundary_indices = pbao.atom_boundary_indices();
+    let mut permutation_matrix = Array2::<bool>::from_elem((pbao.n_funcs(), bao.n_funcs()), false);
     atom_perm
         .image()
         .iter()
         .enumerate()
         .map(|(dest_i, source_i)| {
             let (source_shell_min, source_shell_max) = atom_boundary_indices[*source_i];
-            let (dest_shell_min, dest_shell_max) = atom_boundary_indices[dest_i];
-            ensure!(
-                dest_shell_max - dest_shell_min == source_shell_max - source_shell_min,
-                "Source and destination shells have different sizes."
-            );
+            let (dest_shell_min, dest_shell_max) = permuted_atom_boundary_indices[dest_i];
             permutation_matrix
                 .slice_mut(s![
                     dest_shell_min..dest_shell_max,
@@ -582,7 +580,7 @@ pub(crate) fn generate_permutation_matrix_by_atoms(
                 ])
                 .diag_mut()
                 .fill(true);
-            Ok(())
+            Ok::<(), anyhow::Error>(())
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(permutation_matrix)

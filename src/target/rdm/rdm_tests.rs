@@ -1,16 +1,28 @@
-use ndarray::{Array1, Array2, Array3, Array4, array};
+use nalgebra::{ComplexField, Vector3};
+use ndarray::linalg::kron;
+use ndarray::{Array1, Array2, Array3, Array4, Ix4, array, s};
+use ndarray_einsum::einsum;
 use ndarray_linalg::assert_close_l2;
 use num::ToPrimitive;
 use num_complex::Complex;
 
-use crate::angmom::spinor_rotation_3d::{SpinConstraint, SpinOrbitCoupled};
+use crate::angmom::spinor_rotation_3d::{
+    SpinConstraint, SpinOrbitCoupled, dmat_angleaxis_gen_double,
+};
 use crate::auxiliary::atom::{Atom, ElementMap};
 use crate::auxiliary::molecule::Molecule;
 use crate::basis::ao::{
     BasisAngularOrder, BasisAtom, BasisShell, CartOrder, PureOrder, ShellOrder, SpinorOrder,
     SpinorParticleType,
 };
-use crate::symmetry::symmetry_transformation::SpinUnitaryTransformable;
+use crate::group::{GroupProperties, UnitaryRepresentedGroup};
+use crate::symmetry::symmetry_core::{PreSymmetry, Symmetry};
+use crate::symmetry::symmetry_group::SymmetryGroupProperties;
+use crate::symmetry::symmetry_transformation::{
+    SpinUnitaryTransformable, SymmetryTransformable, TimeReversalTransformable,
+};
+use crate::target::density::Density;
+use crate::target::determinant::SlaterDeterminant;
 use crate::target::rdm::RDM;
 
 #[test]
@@ -24,12 +36,11 @@ fn test_rdm_construction() {
 
     let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
     let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
-    let bsd_c = BasisShell::new(2, ShellOrder::Cart(CartOrder::lex(2)));
 
-    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone(), bsp_c.clone(), bsd_c]);
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone(), bsp_c.clone()]);
     let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p, bsp_c]);
 
     let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
@@ -455,12 +466,11 @@ fn test_rdm_unrestricted_reordering() {
 
     let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
     let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
-    let bsd_c = BasisShell::new(2, ShellOrder::Cart(CartOrder::lex(2)));
 
-    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone(), bsp_c.clone(), bsd_c]);
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone(), bsp_c.clone()]);
     let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p, bsp_c]);
 
     let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
@@ -588,7 +598,7 @@ fn test_rdm_unrestricted_reordering() {
 }
 
 #[test]
-fn test_rdm_unrestricted_spin_flips() {
+fn test_rdm_spin_flips() {
     let emap = ElementMap::new();
     let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
     let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
@@ -598,12 +608,11 @@ fn test_rdm_unrestricted_spin_flips() {
 
     let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
     let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
-    let bsd_c = BasisShell::new(2, ShellOrder::Cart(CartOrder::lex(2)));
 
-    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone(), bsp_c.clone(), bsd_c.clone()]);
-    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone(), bsp_c.clone(), bsd_c]);
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone(), bsp_c.clone()]);
     let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p, bsp_c]);
 
     let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
@@ -617,6 +626,7 @@ fn test_rdm_unrestricted_spin_flips() {
         ],
         1e-7,
     );
+    let n1c = bao_bf4.n_funcs();
 
     let dmat_y = array![[0.0, -1.0], [1.0, 0.0]].map(Complex::from);
 
@@ -625,9 +635,21 @@ fn test_rdm_unrestricted_spin_flips() {
     // ------
     let rdm_1_unres_r_arr = |n: usize| {
         Array2::<f64>::from_shape_fn((bao_bf4.n_funcs(), bao_bf4.n_funcs()), |(i, j)| {
-            ((i * n + j) * n).to_f64().unwrap()
+            ((i * n * n1c + j) * n).to_f64().unwrap()
         })
     };
+
+    // Restricted
+    let rdm_1_res_r = RDM::builder()
+        .structure_constraint(SpinConstraint::Restricted(2))
+        .baos(vec![&bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![rdm_1_unres_r_arr(1)])
+        .threshold(1e-14)
+        .build()
+        .unwrap();
+    assert!(rdm_1_res_r.transform_spin(&dmat_y).is_err());
 
     // Unrestricted, α|α & β|β
     let rdm_1_unres_r_aa = RDM::builder()
@@ -692,6 +714,49 @@ fn test_rdm_unrestricted_spin_flips() {
 
     let rdm_1_unres_r_ba_sf = rdm_1_unres_r_ba.transform_spin(&dmat_y).unwrap();
     assert_eq!(rdm_1_unres_r_ba_sf, -&rdm_1_unres_r_ab);
+
+    // Generalised, α|α, β|β, α|β, & β|α
+    let mut rdm_1_gen_c_arr = Array2::<Complex<f64>>::zeros((n1c * 2, n1c * 2));
+    let mut rdm_1_gen_c_arr_sf = Array2::<Complex<f64>>::zeros((n1c * 2, n1c * 2));
+
+    rdm_1_gen_c_arr
+        .slice_mut(s![0..n1c, 0..n1c])
+        .assign(&rdm_1_unres_r_arr(1).map(Complex::from)); // α|α
+    rdm_1_gen_c_arr
+        .slice_mut(s![0..n1c, n1c..(2 * n1c)])
+        .assign(&rdm_1_unres_r_arr(2).map(Complex::from)); // α|β
+    rdm_1_gen_c_arr
+        .slice_mut(s![n1c..(2 * n1c), 0..n1c])
+        .assign(&rdm_1_unres_r_arr(3).map(Complex::from)); // β|α
+    rdm_1_gen_c_arr
+        .slice_mut(s![n1c..(2 * n1c), n1c..(2 * n1c)])
+        .assign(&rdm_1_unres_r_arr(4).map(Complex::from)); // β|β
+
+    rdm_1_gen_c_arr_sf
+        .slice_mut(s![0..n1c, 0..n1c])
+        .assign(&rdm_1_unres_r_arr(4).map(Complex::from)); // β|β
+    rdm_1_gen_c_arr_sf
+        .slice_mut(s![0..n1c, n1c..(2 * n1c)])
+        .assign(&-rdm_1_unres_r_arr(3).map(Complex::from)); // β|α
+    rdm_1_gen_c_arr_sf
+        .slice_mut(s![n1c..(2 * n1c), 0..n1c])
+        .assign(&-rdm_1_unres_r_arr(2).map(Complex::from)); // α|β
+    rdm_1_gen_c_arr_sf
+        .slice_mut(s![n1c..(2 * n1c), n1c..(2 * n1c)])
+        .assign(&rdm_1_unres_r_arr(1).map(Complex::from)); // α|α
+
+    let rdm_1_gen_r = RDM::builder()
+        .structure_constraint(SpinConstraint::Generalised(2, false))
+        .baos(vec![&bao_bf4, &bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![rdm_1_gen_c_arr])
+        .threshold(1e-14)
+        .build()
+        .unwrap();
+    let rdm_1_gen_r_sf = rdm_1_gen_r.transform_spin(&dmat_y).unwrap();
+
+    assert_close_l2!(&rdm_1_gen_r_sf.rdms()[0], &rdm_1_gen_c_arr_sf, 1e-14);
 
     // ------
     // 2-RDMs
@@ -788,4 +853,699 @@ fn test_rdm_unrestricted_spin_flips() {
         .unwrap();
     let rdm_2_unres_r_aaaa_bbbb_sf = rdm_2_unres_r_aaaa_bbbb.transform_spin(&dmat_y).unwrap();
     assert_eq!(rdm_2_unres_r_aaaa_bbbb_sf, rdm_2_unres_r_aaaa_bbbb);
+}
+
+#[test]
+fn test_rdm_spin_flips_unrestricted_2rdm() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
+    let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
+
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone()]);
+    let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p]);
+
+    let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+    let n1c = bao_bf4.n_funcs();
+
+    let dmat_y = array![[0.0, -1.0], [1.0, 0.0]].map(Complex::from); // R(πy)
+    let dmat_3y = -&dmat_y; // R(3πy)
+    let dmat_z = dmat_angleaxis_gen_double(1, 1.0, Vector3::z(), false);
+
+    // All elements are distinct, both within each array and across different values of `n`.
+    let rdm_2_unres_r_arr = |n: usize| {
+        Array4::<f64>::from_shape_fn((n1c, n1c, n1c, n1c), |(i, j, k, l)| {
+            ((((n * n1c + i) * n1c + j) * n1c + k) * n1c + l)
+                .to_f64()
+                .unwrap()
+        })
+    };
+    let rdm_2_unres_c_arr =
+        |n: usize| rdm_2_unres_r_arr(n).map(|v| Complex::new(*v, 1.0 - 0.5 * v));
+
+    let spin_patterns = vec![
+        vec![(1, 1), (1, 1), (1, 1), (1, 1)],     // αα|αα
+        vec![(1, 1), (1, -1), (1, 1), (1, -1)],   // αβ|αβ
+        vec![(1, 1), (1, -1), (1, -1), (1, 1)],   // αβ|βα
+        vec![(1, -1), (1, -1), (1, -1), (1, -1)], // ββ|ββ
+    ];
+
+    // ----
+    // Real
+    // ----
+    let rdm_2_unres_r = RDM::builder()
+        .structure_constraint(SpinConstraint::Unrestricted(2, true))
+        .baos(vec![&bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![
+            rdm_2_unres_r_arr(1),
+            rdm_2_unres_r_arr(2),
+            rdm_2_unres_r_arr(3),
+            rdm_2_unres_r_arr(4),
+        ])
+        .unrestricted_spin_patterns(Some(spin_patterns.clone()))
+        .threshold(1e-14)
+        .build()
+        .unwrap();
+    let rdm_2_unres_r_sf = rdm_2_unres_r.transform_spin(&dmat_y).unwrap();
+
+    // The blocks are in the standard order again after the spin flip.
+    assert_eq!(
+        rdm_2_unres_r_sf.unrestricted_spin_patterns(),
+        Some(&spin_patterns)
+    );
+    // αα|αα <- ββ|ββ
+    assert_close_l2!(&rdm_2_unres_r_sf.rdms()[0], &rdm_2_unres_r_arr(4), 1e-14);
+    // αβ|αβ <- βα|βα, which is αβ|αβ with the two particles exchanged
+    assert_close_l2!(
+        &rdm_2_unres_r_sf.rdms()[1],
+        &rdm_2_unres_r_arr(2).permuted_axes([1, 0, 3, 2]),
+        1e-14
+    );
+    // αβ|βα <- βα|αβ, which is αβ|βα with the two particles exchanged
+    assert_close_l2!(
+        &rdm_2_unres_r_sf.rdms()[2],
+        &rdm_2_unres_r_arr(3).permuted_axes([1, 0, 3, 2]),
+        1e-14
+    );
+    // ββ|ββ <- αα|αα
+    assert_close_l2!(&rdm_2_unres_r_sf.rdms()[3], &rdm_2_unres_r_arr(1), 1e-14);
+
+    // RDMs have even ranks, so R(3πy) = -R(πy) gives the same result as R(πy), and R(πy) applied
+    // twice gives back the original RDM.
+    assert_eq!(
+        rdm_2_unres_r.transform_spin(&dmat_3y).unwrap(),
+        rdm_2_unres_r_sf
+    );
+    assert_eq!(
+        rdm_2_unres_r_sf.transform_spin(&dmat_y).unwrap(),
+        rdm_2_unres_r
+    );
+
+    // -------
+    // Complex
+    // -------
+    let rdm_2_unres_c = RDM::builder()
+        .structure_constraint(SpinConstraint::Unrestricted(2, true))
+        .baos(vec![&bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![
+            rdm_2_unres_c_arr(1),
+            rdm_2_unres_c_arr(2),
+            rdm_2_unres_c_arr(3),
+            rdm_2_unres_c_arr(4),
+        ])
+        .unrestricted_spin_patterns(Some(spin_patterns.clone()))
+        .threshold(1e-14)
+        .build()
+        .unwrap();
+    let rdm_2_unres_c_sf = rdm_2_unres_c.transform_spin(&dmat_y).unwrap();
+
+    assert_eq!(
+        rdm_2_unres_c_sf.unrestricted_spin_patterns(),
+        Some(&spin_patterns)
+    );
+    // αα|αα <- ββ|ββ
+    assert_close_l2!(&rdm_2_unres_c_sf.rdms()[0], &rdm_2_unres_c_arr(4), 1e-14);
+    // αβ|αβ <- βα|βα
+    assert_close_l2!(
+        &rdm_2_unres_c_sf.rdms()[1],
+        &rdm_2_unres_c_arr(2).permuted_axes([1, 0, 3, 2]),
+        1e-14
+    );
+    // αβ|βα <- βα|αβ
+    assert_close_l2!(
+        &rdm_2_unres_c_sf.rdms()[2],
+        &rdm_2_unres_c_arr(3).permuted_axes([1, 0, 3, 2]),
+        1e-14
+    );
+    // ββ|ββ <- αα|αα
+    assert_close_l2!(&rdm_2_unres_c_sf.rdms()[3], &rdm_2_unres_c_arr(1), 1e-14);
+
+    assert_eq!(
+        rdm_2_unres_c.transform_spin(&dmat_3y).unwrap(),
+        rdm_2_unres_c_sf
+    );
+    assert_eq!(
+        rdm_2_unres_c_sf.transform_spin(&dmat_y).unwrap(),
+        rdm_2_unres_c
+    );
+
+    // ---------------------------
+    // Unsupported transformations
+    // ---------------------------
+    // Only identity and spin flips are possible with unrestricted spin constraint.
+    assert!(rdm_2_unres_r.transform_spin(&dmat_z).is_err());
+    assert!(rdm_2_unres_c.transform_spin(&dmat_z).is_err());
+
+    // Only j = 1/2 is possible with two spin spaces.
+    let rdm_2_unres_r_invalid = RDM::builder()
+        .structure_constraint(SpinConstraint::Unrestricted(2, true))
+        .baos(vec![&bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![rdm_2_unres_r_arr(1)])
+        .unrestricted_spin_patterns(Some(vec![vec![(3, 1), (1, 1), (3, 1), (1, 1)]]))
+        .threshold(1e-14)
+        .build()
+        .unwrap();
+    assert!(rdm_2_unres_r_invalid.transform_spin(&dmat_y).is_err());
+}
+
+#[test]
+fn test_rdm_spin_rotations_generalised_2rdm() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
+    let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
+
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone()]);
+    let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p]);
+
+    let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+    let n1c = bao_bf4.n_funcs();
+    let n2c = 2 * n1c;
+
+    let dmat_y = array![[0.0, -1.0], [1.0, 0.0]].map(Complex::from); // R(πy)
+    let dmat_y_arb = dmat_angleaxis_gen_double(1, 0.7, Vector3::y(), false); // real
+    let dmat_arb = dmat_angleaxis_gen_double(1, 0.7, Vector3::new(1.0, 2.0, 3.0), false); // complex
+
+    let rdm_2_gen_r_arr = Array4::<f64>::from_shape_fn((n2c, n2c, n2c, n2c), |(i, j, k, l)| {
+        ((7 * i + 3 * j + 5 * k * l) % 11).to_f64().unwrap()
+    });
+    let rdm_2_gen_c_arr =
+        Array4::<Complex<f64>>::from_shape_fn((n2c, n2c, n2c, n2c), |(i, j, k, l)| {
+            Complex::new(
+                ((7 * i + 3 * j + 5 * k * l) % 11).to_f64().unwrap(),
+                ((i * k + 2 * j + 9 * l) % 13).to_f64().unwrap(),
+            )
+        });
+
+    // Transforms one axis at a time. The first half of the axes are transformed by U, and the second
+    // half by U*.
+    let transform_ref = |arr: &Array4<Complex<f64>>, tmat: &Array2<Complex<f64>>| {
+        let tmat_conj = tmat.map(|v| v.conj());
+        let arr = einsum("pi,ijkl->pjkl", &[tmat, arr]).unwrap();
+        let arr = einsum("qj,pjkl->pqkl", &[tmat, &arr]).unwrap();
+        let arr = einsum("rk,pqkl->pqrl", &[&tmat_conj, &arr]).unwrap();
+        einsum("sl,pqrl->pqrs", &[&tmat_conj, &arr])
+            .unwrap()
+            .into_dimensionality::<Ix4>()
+            .unwrap()
+    };
+
+    for increasingm in [false, true] {
+        // Full transformation matrix in the order of the spin spaces
+        let full_tmat = |dmat: &Array2<Complex<f64>>| {
+            let dmat_ordered = if increasingm {
+                dmat.slice(s![..;-1, ..;-1]).to_owned() // β, α
+            } else {
+                dmat.clone() // α, β
+            };
+            kron(&dmat_ordered, &Array2::<Complex<f64>>::eye(n1c))
+        };
+
+        // ----
+        // Real
+        // ----
+        let rdm_2_gen_r = RDM::builder()
+            .structure_constraint(SpinConstraint::Generalised(2, increasingm))
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .complex_symmetric(false)
+            .rdms(vec![rdm_2_gen_r_arr.clone()])
+            .threshold(1e-14)
+            .build()
+            .unwrap();
+        for dmat in [&dmat_y, &dmat_y_arb] {
+            let rdm_2_gen_r_rot = rdm_2_gen_r.transform_spin(dmat).unwrap();
+            assert_close_l2!(
+                &rdm_2_gen_r_rot.rdms()[0].map(Complex::from),
+                &transform_ref(&rdm_2_gen_r_arr.map(Complex::from), &full_tmat(dmat)),
+                1e-13
+            );
+        }
+        // Complex rotations are not possible with real RDMs.
+        assert!(rdm_2_gen_r.transform_spin(&dmat_arb).is_err());
+
+        // -------
+        // Complex
+        // -------
+        let rdm_2_gen_c = RDM::builder()
+            .structure_constraint(SpinConstraint::Generalised(2, increasingm))
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .complex_symmetric(false)
+            .rdms(vec![rdm_2_gen_c_arr.clone()])
+            .threshold(1e-14)
+            .build()
+            .unwrap();
+        for dmat in [&dmat_y, &dmat_y_arb, &dmat_arb] {
+            let rdm_2_gen_c_rot = rdm_2_gen_c.transform_spin(dmat).unwrap();
+            assert_close_l2!(
+                &rdm_2_gen_c_rot.rdms()[0],
+                &transform_ref(&rdm_2_gen_c_arr, &full_tmat(dmat)),
+                1e-13
+            );
+        }
+    }
+}
+
+#[test]
+fn test_rdm_spatial_transformations() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
+    let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
+
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone()]);
+    let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p, bsp_c]);
+
+    let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+    let n1c = bao_bf4.n_funcs();
+
+    let presym = PreSymmetry::builder()
+        .moi_threshold(1e-7)
+        .molecule(&mol_bf4)
+        .build()
+        .unwrap();
+    let mut sym = Symmetry::new();
+    sym.analyse(&presym, false).unwrap();
+    let group = UnitaryRepresentedGroup::from_molecular_symmetry(&sym, None).unwrap();
+
+    let rdm_1_res_r_arr =
+        Array2::<f64>::from_shape_fn((n1c, n1c), |(i, j)| ((7 * i + 3 * j) % 5).to_f64().unwrap());
+    let rdm_1_res_r = RDM::builder()
+        .structure_constraint(SpinConstraint::Restricted(2))
+        .baos(vec![&bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![rdm_1_res_r_arr.clone()])
+        .threshold(1e-14)
+        .build()
+        .unwrap();
+    let den = Density::<f64>::builder()
+        .density_matrix(rdm_1_res_r_arr)
+        .bao(&bao_bf4)
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .threshold(1e-14)
+        .build()
+        .unwrap();
+
+    for op in group.elements().iter() {
+        let rdm_1_res_r_op = rdm_1_res_r.sym_transform_spatial(op).unwrap();
+        let den_op = den.sym_transform_spatial(op).unwrap();
+        assert_close_l2!(den_op.density_matrix(), &rdm_1_res_r_op.rdms()[0], 1e-14);
+    }
+}
+
+#[test]
+fn test_rdm_soc_transformations() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+    let presym = PreSymmetry::builder()
+        .moi_threshold(1e-7)
+        .molecule(&mol_bf4)
+        .build()
+        .unwrap();
+    let mut sym = Symmetry::new();
+    sym.analyse(&presym, false).unwrap();
+    let group = UnitaryRepresentedGroup::from_molecular_symmetry(&sym, None)
+        .unwrap()
+        .to_double_group()
+        .unwrap();
+
+    let bs12e = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs12o = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32e = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32o = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+
+    let batm_b0_soc = BasisAtom::new(
+        &atm_b0,
+        &[bs12e.clone(), bs12o.clone(), bs32e.clone(), bs32o.clone()],
+    );
+    let batm_f0_soc = BasisAtom::new(&atm_f0, &[bs12o.clone(), bs32e.clone(), bs32o.clone()]);
+    let batm_f1_soc = BasisAtom::new(&atm_f1, &[bs12e.clone(), bs12o.clone(), bs32o.clone()]);
+    let batm_f2_soc = BasisAtom::new(&atm_f2, &[bs12e.clone(), bs12o.clone(), bs32o.clone()]);
+    let batm_f3_soc = BasisAtom::new(&atm_f3, &[bs12e.clone(), bs32e.clone(), bs32o.clone()]);
+
+    let bao_bf4_soc = BasisAngularOrder::new(&[
+        batm_b0_soc,
+        batm_f0_soc,
+        batm_f1_soc,
+        batm_f2_soc,
+        batm_f3_soc,
+    ]);
+    let n2c = bao_bf4_soc.n_funcs();
+
+    let det_soc_c_arr = |n: usize| {
+        let arr = Array2::<Complex<f64>>::from_shape_fn((n2c, 5), |(i, j)| {
+            Complex::new(
+                ((i * n * n2c + j) * n).to_f64().unwrap(),
+                ((i * (n + 1) * n2c + j) * (n + 1)).to_f64().unwrap(),
+            )
+        });
+        let max = arr
+            .iter()
+            .map(|v| v.abs())
+            .max_by(|a, b| a.partial_cmp(b).unwrap())
+            .unwrap();
+        arr / max
+    };
+    let occ = array![1.0, 1.0, 1.0, 1.0, 1.0];
+    let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+        .coefficients(&[det_soc_c_arr(1)])
+        .occupations(&[occ])
+        .baos(vec![&bao_bf4_soc])
+        .mol(&mol_bf4)
+        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+        .complex_symmetric(false)
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    let rdm_1_soc_c = RDM::builder()
+        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+        .baos(vec![&bao_bf4_soc])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![
+            det_soc_c.coefficients()[0].dot(&det_soc_c.coefficients()[0].map(Complex::conj).t()),
+        ])
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+
+    for op in group.elements().iter() {
+        let rdm_1_soc_c_op = rdm_1_soc_c.sym_transform_spin_spatial(op).unwrap();
+        let det_soc_c_op = det_soc_c.sym_transform_spin_spatial(op).unwrap();
+        let rdm_1_soc_c_op_ref = RDM::builder()
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .baos(vec![&bao_bf4_soc])
+            .mol(&mol_bf4)
+            .complex_symmetric(false)
+            .rdms(vec![
+                det_soc_c_op.coefficients()[0]
+                    .dot(&det_soc_c_op.coefficients()[0].map(Complex::conj).t()),
+            ])
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        assert_eq!(rdm_1_soc_c_op, rdm_1_soc_c_op_ref);
+    }
+}
+
+#[test]
+fn test_rdm_time_reversal() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    // -----------
+    // Generalised
+    // -----------
+    let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
+    let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
+
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone()]);
+    let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p]);
+
+    let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+    let n1c = bao_bf4.n_funcs();
+    let n2c = n1c * 2;
+
+    let det_gen_c_arr = |n: usize| {
+        let arr = Array2::<Complex<f64>>::from_shape_fn((n2c, 5), |(i, j)| {
+            Complex::new(
+                ((i * n * n2c + j) * n).to_f64().unwrap(),
+                ((i * (n + 1) * n2c + j) * (n + 1)).to_f64().unwrap(),
+            )
+        });
+        let max = arr
+            .iter()
+            .map(|v| v.abs())
+            .max_by(|a, b| a.partial_cmp(b).unwrap())
+            .unwrap();
+        arr / max
+    };
+    let occ = array![1.0, 1.0, 1.0, 1.0, 1.0];
+    let det_gen_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+        .coefficients(&[det_gen_c_arr(1)])
+        .occupations(&[occ])
+        .baos(vec![&bao_bf4, &bao_bf4])
+        .mol(&mol_bf4)
+        .structure_constraint(SpinConstraint::Generalised(2, false))
+        .complex_symmetric(false)
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    let rdm_1_gen_c = RDM::builder()
+        .structure_constraint(SpinConstraint::Generalised(2, false))
+        .baos(vec![&bao_bf4, &bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![
+            det_gen_c.coefficients()[0].dot(&det_gen_c.coefficients()[0].map(Complex::conj).t()),
+        ])
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+
+    let rdm_1_gen_c_timerev = rdm_1_gen_c.transform_timerev().unwrap();
+
+    let det_gen_c_timerev = det_gen_c.transform_timerev().unwrap();
+    let rdm_1_gen_c_timerev_ref = RDM::builder()
+        .structure_constraint(SpinConstraint::Generalised(2, false))
+        .baos(vec![&bao_bf4, &bao_bf4])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![det_gen_c_timerev.coefficients()[0].dot(
+            &det_gen_c_timerev.coefficients()[0].map(Complex::conj).t(),
+        )])
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    assert_eq!(rdm_1_gen_c_timerev, rdm_1_gen_c_timerev_ref);
+
+    // -------------------
+    // Spin--orbit-coupled
+    // -------------------
+    let bs12e = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs12o = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32e = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32o = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+
+    let batm_b0_soc = BasisAtom::new(
+        &atm_b0,
+        &[bs12e.clone(), bs12o.clone(), bs32e.clone(), bs32o.clone()],
+    );
+    let batm_f0_soc = BasisAtom::new(&atm_f0, &[bs12o.clone(), bs32e.clone(), bs32o.clone()]);
+    let batm_f1_soc = BasisAtom::new(&atm_f1, &[bs12e.clone(), bs12o.clone(), bs32o.clone()]);
+    let batm_f2_soc = BasisAtom::new(&atm_f2, &[bs12e.clone(), bs12o.clone(), bs32o.clone()]);
+    let batm_f3_soc = BasisAtom::new(&atm_f3, &[bs12e.clone(), bs32e.clone(), bs32o.clone()]);
+
+    let bao_bf4_soc = BasisAngularOrder::new(&[
+        batm_b0_soc,
+        batm_f0_soc,
+        batm_f1_soc,
+        batm_f2_soc,
+        batm_f3_soc,
+    ]);
+    let n2c = bao_bf4_soc.n_funcs();
+
+    let det_soc_c_arr = |n: usize| {
+        let arr = Array2::<Complex<f64>>::from_shape_fn((n2c, 5), |(i, j)| {
+            Complex::new(
+                ((i * n * n2c + j) * n).to_f64().unwrap(),
+                ((i * (n + 1) * n2c + j) * (n + 1)).to_f64().unwrap(),
+            )
+        });
+        let max = arr
+            .iter()
+            .map(|v| v.abs())
+            .max_by(|a, b| a.partial_cmp(b).unwrap())
+            .unwrap();
+        arr / max
+    };
+    let occ = array![1.0, 1.0, 1.0, 1.0, 1.0];
+    let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+        .coefficients(&[det_soc_c_arr(1)])
+        .occupations(&[occ])
+        .baos(vec![&bao_bf4_soc])
+        .mol(&mol_bf4)
+        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+        .complex_symmetric(false)
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    let rdm_1_soc_c = RDM::builder()
+        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+        .baos(vec![&bao_bf4_soc])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![
+            det_soc_c.coefficients()[0].dot(&det_soc_c.coefficients()[0].map(Complex::conj).t()),
+        ])
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+
+    let rdm_1_soc_c_timerev = rdm_1_soc_c.transform_timerev().unwrap();
+
+    let det_soc_c_timerev = det_soc_c.transform_timerev().unwrap();
+    let rdm_1_soc_c_timerev_ref = RDM::builder()
+        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+        .baos(vec![&bao_bf4_soc])
+        .mol(&mol_bf4)
+        .complex_symmetric(false)
+        .rdms(vec![det_soc_c_timerev.coefficients()[0].dot(
+            &det_soc_c_timerev.coefficients()[0].map(Complex::conj).t(),
+        )])
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    assert_eq!(rdm_1_soc_c_timerev, rdm_1_soc_c_timerev_ref);
 }
