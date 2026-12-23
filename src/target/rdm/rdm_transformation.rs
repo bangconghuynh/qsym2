@@ -270,9 +270,10 @@ where
                                     .iter()
                                     .map(|(twoj, twomj)| {
                                         // (-1)^{j-m}
-                                        let twoj_i8 = i8::try_from(*twoj)
-                                            .expect("Unable to convert `twoj` from `u8` to `i8`.");
-                                        if ((twoj_i8 - twomj) / 2) % 2 == 0 {
+                                        let twoj_i16 = i16::try_from(*twoj).expect(
+                                            "Unable to convert `twoj` from `u16` to `i16`.",
+                                        );
+                                        if ((twoj_i16 - twomj) / 2) % 2 == 0 {
                                             1i8
                                         } else {
                                             -1i8
@@ -326,9 +327,9 @@ where
                                     .iter()
                                     .map(|(twoj, twomj)| {
                                         // (-1)^{2j} * (-1)^{j-m}
-                                        let twoj_i8 = i8::try_from(*twoj)
-                                            .expect("Unable to convert `twoj` from `u8` to `i8`.");
-                                        if (twoj_i8 + (twoj_i8 - twomj) / 2) % 2 == 0 {
+                                        let twoj_i16 = i16::try_from(*twoj)
+                                            .expect("Unable to convert `twoj` from `u16` to `i16`.");
+                                        if (twoj_i16 + (twoj_i16 - twomj) / 2) % 2 == 0 {
                                             1i8
                                         } else {
                                             -1i8
@@ -533,9 +534,9 @@ where
                                 .iter()
                                 .map(|(twoj, twomj)| {
                                     // (-1)^{j-m}
-                                    let twoj_i8 = i8::try_from(*twoj)
-                                        .expect("Unable to convert `twoj` from `u8` to `i8`.");
-                                    if ((twoj_i8 - twomj) / 2) % 2 == 0 {
+                                    let twoj_i16 = i16::try_from(*twoj)
+                                        .expect("Unable to convert `twoj` from `u16` to `i16`.");
+                                    if ((twoj_i16 - twomj) / 2) % 2 == 0 {
                                         1i8
                                     } else {
                                         -1i8
@@ -587,9 +588,9 @@ where
                                 .iter()
                                 .map(|(twoj, twomj)| {
                                     // (-1)^{2j} * (-1)^{j-m}
-                                    let twoj_i8 = i8::try_from(*twoj)
-                                        .expect("Unable to convert `twoj` from `u8` to `i8`.");
-                                    if (twoj_i8 + (twoj_i8 - twomj) / 2) % 2 == 0 {
+                                    let twoj_i16 = i16::try_from(*twoj)
+                                        .expect("Unable to convert `twoj` from `u16` to `i16`.");
+                                    if (twoj_i16 + (twoj_i16 - twomj) / 2) % 2 == 0 {
                                         1i8
                                     } else {
                                         -1i8

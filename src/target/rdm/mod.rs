@@ -16,6 +16,7 @@ use crate::auxiliary::molecule::Molecule;
 use crate::basis::ao::BasisAngularOrder;
 use crate::permutation::{Permutation, permute_inplace};
 
+mod rdm_analysis;
 mod rdm_transformation;
 
 #[cfg(test)]
@@ -61,7 +62,7 @@ where
     /// $`(2j, 2m_j)`$ tuples corresponding to the axes of the corresponding RDM block. This is only
     /// required for the unrestricted spin constraint.
     #[builder(default = "None")]
-    unrestricted_spin_patterns: Option<Vec<Vec<(u8, i8)>>>,
+    unrestricted_spin_patterns: Option<Vec<Vec<(u16, i16)>>>,
 
     /// The threshold for comparing RDMs.
     threshold: <T as ComplexFloat>::Real,
@@ -234,7 +235,7 @@ where
 
     /// Returns an optional vector containing the $`2m_j`$ patterns for the unrestricted RDM arrays,
     /// one for each spin combination.
-    pub fn unrestricted_spin_patterns(&self) -> Option<&Vec<Vec<(u8, i8)>>> {
+    pub fn unrestricted_spin_patterns(&self) -> Option<&Vec<Vec<(u16, i16)>>> {
         self.unrestricted_spin_patterns.as_ref()
     }
 
