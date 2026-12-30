@@ -44,6 +44,7 @@ use crate::target::rdm::RDM;
 /// involves each primed or unprimed coordinate exactly twice.
 fn contract_rdm<T, D>(
     metric: &Array2<T>,
+    complex_symmetric: bool,
     x: &Array<T, D>,
     y: &Array<T, D>,
 ) -> Result<T, anyhow::Error>
@@ -57,7 +58,11 @@ where
 
     // Standard layout is required so that the results of `dot` below can be reshaped.
     let metric_t = metric.t().as_standard_layout().into_owned();
-    let metric_h = metric_t.map(|v| ComplexFloat::conj(*v));
+    let metric_h = if complex_symmetric {
+        metric_t.clone()
+    } else {
+        metric_t.map(|v| ComplexFloat::conj(*v))
+    };
 
     let mut y_2d = y.to_shape((n, n_rest))?.into_owned();
     for i in 0..(2 * r) {
@@ -163,21 +168,49 @@ where
                     .ok_or_else(|| format_err!("Unable to convert the block multiplicity {m}."))?;
                 let ov_b = if self.complex_symmetric() {
                     match (self.complex_conjugated, other.complex_conjugated) {
-                        (false, false) => contract_rdm(&sao_h, s_rdm, o_rdm),
-                        (true, false) => contract_rdm(&sao, s_rdm, o_rdm),
-                        (false, true) => contract_rdm(&sao.map(|v| v.conj()), s_rdm, o_rdm),
-                        (true, true) => contract_rdm(&sao_h.map(|v| v.conj()), s_rdm, o_rdm),
+                        (false, false) => {
+                            contract_rdm(&sao_h, self.complex_symmetric, s_rdm, o_rdm)
+                        }
+                        (true, false) => contract_rdm(&sao, self.complex_symmetric, s_rdm, o_rdm),
+                        (false, true) => contract_rdm(
+                            &sao.map(|v| v.conj()),
+                            self.complex_symmetric,
+                            s_rdm,
+                            o_rdm,
+                        ),
+                        (true, true) => contract_rdm(
+                            &sao_h.map(|v| v.conj()),
+                            self.complex_symmetric,
+                            s_rdm,
+                            o_rdm,
+                        ),
                     }
                 } else {
                     match (self.complex_conjugated, other.complex_conjugated) {
-                        (false, false) => contract_rdm(&sao, &s_rdm.map(|v| v.conj()), o_rdm),
-                        (true, false) => contract_rdm(&sao_h, &s_rdm.map(|v| v.conj()), o_rdm),
-                        (false, true) => {
-                            contract_rdm(&sao_h.map(|v| v.conj()), &s_rdm.map(|v| v.conj()), o_rdm)
-                        }
-                        (true, true) => {
-                            contract_rdm(&sao.map(|v| v.conj()), &s_rdm.map(|v| v.conj()), o_rdm)
-                        }
+                        (false, false) => contract_rdm(
+                            &sao,
+                            self.complex_symmetric,
+                            &s_rdm.map(|v| v.conj()),
+                            o_rdm,
+                        ),
+                        (true, false) => contract_rdm(
+                            &sao_h,
+                            self.complex_symmetric,
+                            &s_rdm.map(|v| v.conj()),
+                            o_rdm,
+                        ),
+                        (false, true) => contract_rdm(
+                            &sao_h.map(|v| v.conj()),
+                            self.complex_symmetric,
+                            &s_rdm.map(|v| v.conj()),
+                            o_rdm,
+                        ),
+                        (true, true) => contract_rdm(
+                            &sao.map(|v| v.conj()),
+                            self.complex_symmetric,
+                            &s_rdm.map(|v| v.conj()),
+                            o_rdm,
+                        ),
                     }
                 }?;
                 Ok::<_, anyhow::Error>(m * ov_b)

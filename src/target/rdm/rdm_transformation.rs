@@ -327,8 +327,9 @@ where
                                     .iter()
                                     .map(|(twoj, twomj)| {
                                         // (-1)^{2j} * (-1)^{j-m}
-                                        let twoj_i16 = i16::try_from(*twoj)
-                                            .expect("Unable to convert `twoj` from `u16` to `i16`.");
+                                        let twoj_i16 = i16::try_from(*twoj).expect(
+                                            "Unable to convert `twoj` from `u16` to `i16`.",
+                                        );
                                         if (twoj_i16 + (twoj_i16 - twomj) / 2) % 2 == 0 {
                                             1i8
                                         } else {
@@ -650,7 +651,11 @@ where
                 }
                 .map(|v| Complex::<T>::new(v.re().into(), v.im().into()));
                 let tmat_t = tmat.t().as_standard_layout().into_owned();
-                let tmat_h = tmat_t.map(|v| v.conj()).as_standard_layout().into_owned();
+                let tmat_h = if self.complex_symmetric {
+                    tmat_t.clone()
+                } else {
+                    tmat_t.map(|v| v.conj()).as_standard_layout().into_owned()
+                };
 
                 let dim = self.baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
                 let rdms = self
@@ -833,7 +838,11 @@ where
                     });
             });
         let tmat_t = tmat.t().as_standard_layout().into_owned();
-        let tmat_h = tmat_t.map(|v| v.conj()).as_standard_layout().into_owned();
+        let tmat_h = if self.complex_symmetric {
+            tmat_t.clone()
+        } else {
+            tmat_t.map(|v| v.conj()).as_standard_layout().into_owned()
+        };
 
         self.transform_cc_mut()?;
         let rdms = self
@@ -987,7 +996,11 @@ where
         // `assemble_spinor_rotation_matrices`.
         let tmat = pmat_full.dot(&tmat_full);
         let tmat_t = tmat.t().as_standard_layout().into_owned();
-        let tmat_h = tmat_t.map(|v| v.conj()).as_standard_layout().into_owned();
+        let tmat_h = if self.complex_symmetric {
+            tmat_t.clone()
+        } else {
+            tmat_t.map(|v| v.conj()).as_standard_layout().into_owned()
+        };
 
         let rdms = self
             .rdms

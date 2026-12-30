@@ -4,12 +4,12 @@ use std::collections::HashSet;
 use std::fmt;
 use std::iter::Sum;
 
-use anyhow::{self, format_err};
+use anyhow::{self, ensure, format_err};
 use approx;
 use derive_builder::Builder;
 use itertools::Itertools;
 use log;
-use ndarray::{Array1, Array2, Ix2, Ix4, s};
+use ndarray::{Array1, Array2, Array4, Axis, Ix2, Ix4, ScalarOperand, s};
 use ndarray_einsum::*;
 use ndarray_linalg::types::Lapack;
 use num::ToPrimitive;
@@ -236,20 +236,14 @@ where
 
 impl<'a, T, SC> SlaterDeterminant<'a, T, SC>
 where
-    T: ComplexFloat + Clone + Lapack,
+    T: ComplexFloat + Lapack,
     SC: StructureConstraint + Clone + fmt::Display,
 {
     /// Returns a builder to construct a new [`SlaterDeterminant`].
     pub fn builder() -> SlaterDeterminantBuilder<'a, T, SC> {
         SlaterDeterminantBuilder::default()
     }
-}
 
-impl<'a, T, SC> SlaterDeterminant<'a, T, SC>
-where
-    T: ComplexFloat + Clone + Lapack,
-    SC: StructureConstraint + Clone + fmt::Display,
-{
     /// Extracts the molecular orbitals in this Slater determinant.
     ///
     /// # Returns
@@ -287,7 +281,7 @@ where
 
 impl<'a, T, SC> SlaterDeterminant<'a, T, SC>
 where
-    T: ComplexFloat + Clone + Lapack,
+    T: ComplexFloat + Lapack,
     SC: StructureConstraint + fmt::Display,
 {
     /// Returns the complex-symmetric flag of the determinant.
@@ -362,9 +356,50 @@ where
     }
 }
 
+impl<'a, T, SC> SlaterDeterminant<'a, T, SC>
+where
+    T: ComplexFloat + Lapack + From<<T as ComplexFloat>::Real>,
+    SC: StructureConstraint + Clone + fmt::Display,
+{
+    pub fn to_rdm1(&self) -> Result<RDM<'a, T, SC, Ix2>, anyhow::Error> {
+        let rdms = self
+            .coefficients()
+            .iter()
+            .zip(self.occupations().iter())
+            .map(|(c, o)| {
+                let o_t = o.mapv(Into::<T>::into);
+                if self.complex_symmetric {
+                    (c * &o_t.insert_axis(Axis(0))).dot(&c.t())
+                } else {
+                    (c * &o_t.insert_axis(Axis(0))).dot(&c.map(|v| v.conj()).t())
+                }
+            })
+            .collect::<Vec<_>>();
+        let spin_patterns_opt = self
+            .structure_constraint
+            .coefficient_matrix_spin_labels()?
+            .map(|coefficient_spin_patterns| {
+                coefficient_spin_patterns
+                    .into_iter()
+                    .map(|spins| vec![spins, spins])
+                    .collect_vec()
+            });
+        RDM::builder()
+            .structure_constraint(self.structure_constraint.clone())
+            .baos(self.baos.clone())
+            .mol(self.mol)
+            .complex_symmetric(self.complex_symmetric)
+            .rdms(rdms)
+            .unrestricted_spin_patterns(spin_patterns_opt)
+            .threshold(self.threshold)
+            .build()
+            .map_err(|err| format_err!(err))
+    }
+}
+
 impl<'a, T> SlaterDeterminant<'a, T, SpinConstraint>
 where
-    T: ComplexFloat + Clone + Lapack,
+    T: ComplexFloat + Lapack,
 {
     /// Augments the encoding of coefficients in this Slater determinant to that in the
     /// corresponding generalised spin constraint.
@@ -470,93 +505,54 @@ where
             SpinConstraint::Generalised(_, _) => self.clone(),
         }
     }
+}
 
-    pub fn to_rdm1(&self) -> Result<RDM<'a, T, SpinConstraint, Ix2>, anyhow::Error> {
-        match self.structure_constraint {
-            SpinConstraint::Restricted(_) | SpinConstraint::Generalised(_, _) => {
-                let rdm = if self.complex_symmetric {
-                    self.coefficients[0].dot(&self.coefficients[0].t())
-                } else {
-                    self.coefficients[0].dot(&self.coefficients[0].map(|v| v.conj()).t())
-                };
-                RDM::builder()
-                    .structure_constraint(self.structure_constraint.clone())
-                    .baos(self.baos.clone())
-                    .mol(self.mol)
-                    .complex_symmetric(self.complex_symmetric)
-                    .rdms(vec![rdm])
-                    .threshold(self.threshold)
-                    .build()
-                    .map_err(|err| format_err!(err))
-            }
-            SpinConstraint::Unrestricted(nspins, increasingm) => {
-                let twoj = nspins - 1;
-                let twoj_i16 = i16::try_from(twoj).map_err(|err| format_err!(err))?;
-                let (rdms, spin_patterns): (Vec<Array2<T>>, Vec<Vec<(u16, i16)>>) = self
-                    .coefficients
-                    .iter()
-                    .enumerate()
-                    .combinations_with_replacement(2)
-                    .map(|v| {
-                        let (i0, c0) = v[0];
-                        let (i1, c1) = v[1];
-                        let rdm = if self.complex_symmetric {
-                            c0.dot(&c1.t())
-                        } else {
-                            c0.dot(&c1.map(|v| v.conj()).t())
-                        };
-                        let i0_i16 = i16::try_from(i0)
-                            .expect("Unable to convert `i0` from `usize` to `i16`.");
-                        let i1_i16 = i16::try_from(i1)
-                            .expect("Unable to convert `i1` from `usize` to `i16`.");
-                        let (twomj0, twomj1) = if increasingm {
-                            (2 * i0_i16 - twoj_i16, 2 * i1_i16 - twoj_i16)
-                        } else {
-                            (twoj_i16 - 2 * i0_i16, twoj_i16 - 2 * i1_i16)
-                        };
-                        (rdm, vec![(twoj, twomj0), (twoj, twomj1)])
-                    })
-                    .unzip();
-                RDM::builder()
-                    .structure_constraint(self.structure_constraint.clone())
-                    .baos(self.baos.clone())
-                    .mol(self.mol)
-                    .complex_symmetric(self.complex_symmetric)
-                    .rdms(rdms)
-                    .unrestricted_spin_patterns(Some(spin_patterns))
-                    .threshold(self.threshold)
-                    .build()
-                    .map_err(|err| format_err!(err))
-            }
-        }
-    }
-
+impl<'a, T> SlaterDeterminant<'a, T, SpinConstraint>
+where
+    T: ComplexFloat + Lapack + ScalarOperand + From<<T as ComplexFloat>::Real>,
+{
     pub fn to_rdm2(&self) -> Result<RDM<'a, T, SpinConstraint, Ix4>, anyhow::Error> {
         match self.structure_constraint {
-            SpinConstraint::Restricted(_) | SpinConstraint::Generalised(_, _) => {
+            SpinConstraint::Restricted(nspins) => {
+                log::debug!(
+                    "A 2-RDM cannot be fully represented within the restricted spin constraint. Converting this determinant to an equivalent one with unrestricted spin constraint and decreasing-m order for 2-RDM generation..."
+                );
+                let unres_det = SlaterDeterminant::builder()
+                    .structure_constraint(SpinConstraint::Unrestricted(nspins, false))
+                    .baos(self.baos.clone())
+                    .complex_symmetric(self.complex_symmetric)
+                    .mol(self.mol)
+                    .coefficients(
+                        &(0..nspins)
+                            .map(|_| self.coefficients[0].clone())
+                            .collect_vec(),
+                    )
+                    .occupations(
+                        &(0..nspins)
+                            .map(|_| self.occupations[0].clone())
+                            .collect_vec(),
+                    )
+                    .mo_energies(self.mo_energies.as_ref().map(|mo_energies| {
+                        (0..nspins).map(|_| mo_energies[0].clone()).collect_vec()
+                    }))
+                    .energy(self.energy.clone())
+                    .threshold(self.threshold)
+                    .build()
+                    .map_err(|err| format_err!(err))?;
+                unres_det.to_rdm2()
+            }
+            SpinConstraint::Generalised(_, _) => {
                 let rdm1 = self.to_rdm1()?;
                 let rdm1_arr = &rdm1.rdms()[0];
-                let rdm2_arr_j = einsum(
-                    "pr,qs->pqrs",
-                    &[
-                        &rdm1_arr.view(),
-                        &rdm1_arr.view(),
-                    ],
-                )
-                .map_err(|err| format_err!(err))?
-                .into_dimensionality::<Ix4>()
-                .map_err(|err| format_err!(err))?;
-                let rdm2_arr_k = einsum(
-                    "ps,qr->pqrs",
-                    &[
-                        &rdm1_arr.view(),
-                        &rdm1_arr.view(),
-                    ],
-                )
-                .map_err(|err| format_err!(err))?
-                .into_dimensionality::<Ix4>()
-                .map_err(|err| format_err!(err))?;
-                let rdm2_arr = rdm2_arr_j - rdm2_arr_k;
+                let rdm2_arr_j = einsum("pr,qs->pqrs", &[&rdm1_arr.view(), &rdm1_arr.view()])
+                    .map_err(|err| format_err!(err))?
+                    .into_dimensionality::<Ix4>()
+                    .map_err(|err| format_err!(err))?;
+                let rdm2_arr_k = einsum("ps,qr->pqrs", &[&rdm1_arr.view(), &rdm1_arr.view()])
+                    .map_err(|err| format_err!(err))?
+                    .into_dimensionality::<Ix4>()
+                    .map_err(|err| format_err!(err))?;
+                let rdm2_arr = (rdm2_arr_j - rdm2_arr_k) / (T::one() + T::one());
                 RDM::builder()
                     .structure_constraint(self.structure_constraint.clone())
                     .baos(self.baos.clone())
@@ -567,45 +563,120 @@ where
                     .build()
                     .map_err(|err| format_err!(err))
             }
-            SpinConstraint::Unrestricted(nspins, increasingm) => {
-                // let twoj = nspins - 1;
-                // let twoj_i16 = i16::try_from(twoj).map_err(|err| format_err!(err))?;
-                // let (rdms, spin_patterns): (Vec<Array2<T>>, Vec<Vec<(u16, i16)>>) = self
-                //     .coefficients
-                //     .iter()
-                //     .enumerate()
-                //     .combinations_with_replacement(2)
-                //     .map(|v| {
-                //         let (i0, c0) = v[0];
-                //         let (i1, c1) = v[1];
-                //         let rdm = if self.complex_symmetric {
-                //             c0.dot(&c1.t())
-                //         } else {
-                //             c0.dot(&c1.map(|v| v.conj()).t())
-                //         };
-                //         let i0_i16 = i16::try_from(i0)
-                //             .expect("Unable to convert `i0` from `usize` to `i16`.");
-                //         let i1_i16 = i16::try_from(i1)
-                //             .expect("Unable to convert `i1` from `usize` to `i16`.");
-                //         let (twomj0, twomj1) = if increasingm {
-                //             (2 * i0_i16 - twoj_i16, 2 * i1_i16 - twoj_i16)
-                //         } else {
-                //             (twoj_i16 - 2 * i0_i16, twoj_i16 - 2 * i1_i16)
-                //         };
-                //         (rdm, vec![(twoj, twomj0), (twoj, twomj1)])
-                //     })
-                //     .unzip();
-                // RDM::builder()
-                //     .structure_constraint(self.structure_constraint.clone())
-                //     .baos(self.baos.clone())
-                //     .mol(self.mol)
-                //     .complex_symmetric(self.complex_symmetric)
-                //     .rdms(rdms)
-                //     .unrestricted_spin_patterns(Some(spin_patterns))
-                //     .threshold(self.threshold)
-                //     .build()
-                //     .map_err(|err| format_err!(err))
-                todo!()
+            SpinConstraint::Unrestricted(_, _) => {
+                let rdm1 = self.to_rdm1()?;
+                let rdm1_spin_patterns = rdm1
+                    .unrestricted_spin_patterns()
+                    .ok_or_else(|| format_err!("Unrestricted spin patterns not found."))?;
+                ensure!(
+                    rdm1.rdms().len() == rdm1_spin_patterns.len(),
+                    "Inconsistent number of 1-RDM arrays and unrestricted spin patterns."
+                );
+                let (rdm2_arrs, rdm2_spin_patterns): (Vec<Array4<T>>, Vec<Vec<(u16, i16)>>) = rdm1
+                    .rdms()
+                    .iter()
+                    .zip(rdm1_spin_patterns)
+                    .combinations_with_replacement(2)
+                    .map(|v| {
+                        let (rdm1_s0_arr, s0) = v[0];
+                        let (rdm1_s1_arr, s1) = v[1];
+                        let twoj = s0[0].0;
+                        ensure!(twoj == s1[0].0, "Inconsistent `twoj` values.");
+                        let twomj0 = s0[0].1;
+                        let twomj1 = s1[0].1;
+                        let rdm2_arr_j =
+                            einsum("pr,qs->pqrs", &[&rdm1_s0_arr.view(), &rdm1_s1_arr.view()])
+                                .map_err(|err| format_err!(err))?
+                                .into_dimensionality::<Ix4>()
+                                .map_err(|err| format_err!(err))?;
+                        let rdm2_arr_k =
+                            einsum("ps,qr->pqrs", &[&rdm1_s0_arr.view(), &rdm1_s1_arr.view()])
+                                .map_err(|err| format_err!(err))?
+                                .into_dimensionality::<Ix4>()
+                                .map_err(|err| format_err!(err))?;
+                        if twomj0 == twomj1 {
+                            // Both Coulomb and exchange
+                            let rdm2_arr = (rdm2_arr_j - rdm2_arr_k) / (T::one() + T::one());
+                            Ok::<_, anyhow::Error>(vec![(
+                                rdm2_arr,
+                                vec![
+                                    (twoj, twomj0),
+                                    (twoj, twomj1),
+                                    (twoj, twomj0),
+                                    (twoj, twomj1),
+                                ],
+                            )])
+                        } else {
+                            Ok::<_, anyhow::Error>(vec![
+                                // Coulomb
+                                (
+                                    rdm2_arr_j / (T::one() + T::one()),
+                                    vec![
+                                        (twoj, twomj0),
+                                        (twoj, twomj1),
+                                        (twoj, twomj0),
+                                        (twoj, twomj1),
+                                    ],
+                                ),
+                                // Exchange
+                                (
+                                    -rdm2_arr_k / (T::one() + T::one()),
+                                    vec![
+                                        (twoj, twomj0),
+                                        (twoj, twomj1),
+                                        (twoj, twomj1),
+                                        (twoj, twomj0),
+                                    ],
+                                ),
+                            ])
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .flatten()
+                    .unzip();
+                RDM::builder()
+                    .structure_constraint(self.structure_constraint.clone())
+                    .baos(self.baos.clone())
+                    .mol(self.mol)
+                    .complex_symmetric(self.complex_symmetric)
+                    .rdms(rdm2_arrs)
+                    .unrestricted_spin_patterns(Some(rdm2_spin_patterns))
+                    .threshold(self.threshold)
+                    .build()
+                    .map_err(|err| format_err!(err))
+            }
+        }
+    }
+}
+
+impl<'a, T> SlaterDeterminant<'a, T, SpinOrbitCoupled>
+where
+    T: ComplexFloat + Lapack + ScalarOperand + From<<T as ComplexFloat>::Real>,
+{
+    pub fn to_rdm2(&self) -> Result<RDM<'a, T, SpinOrbitCoupled, Ix4>, anyhow::Error> {
+        let rdm1 = self.to_rdm1()?;
+        match self.structure_constraint {
+            SpinOrbitCoupled::JAdapted(_) => {
+                let rdm1_arr = &rdm1.rdms()[0];
+                let rdm2_arr_j = einsum("pr,qs->pqrs", &[&rdm1_arr.view(), &rdm1_arr.view()])
+                    .map_err(|err| format_err!(err))?
+                    .into_dimensionality::<Ix4>()
+                    .map_err(|err| format_err!(err))?;
+                let rdm2_arr_k = einsum("ps,qr->pqrs", &[&rdm1_arr.view(), &rdm1_arr.view()])
+                    .map_err(|err| format_err!(err))?
+                    .into_dimensionality::<Ix4>()
+                    .map_err(|err| format_err!(err))?;
+                let rdm2_arr = (rdm2_arr_j - rdm2_arr_k) / (T::one() + T::one());
+                RDM::builder()
+                    .structure_constraint(self.structure_constraint.clone())
+                    .baos(self.baos.clone())
+                    .mol(self.mol)
+                    .complex_symmetric(self.complex_symmetric)
+                    .rdms(vec![rdm2_arr])
+                    .threshold(self.threshold)
+                    .build()
+                    .map_err(|err| format_err!(err))
             }
         }
     }

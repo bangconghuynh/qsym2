@@ -3,7 +3,7 @@
 use std::cmp;
 use std::fmt;
 
-use anyhow::{self, ensure};
+use anyhow::{self, ensure, format_err};
 use approx;
 use factorial::Factorial;
 use nalgebra::Vector3;
@@ -38,6 +38,10 @@ pub trait StructureConstraint {
 
     /// The number of isostructural components implicitly specified by each coefficient matrix.
     fn n_implicit_comps_per_coefficient_matrix(&self) -> usize;
+
+    /// The $`(2j, 2m_j)`$ spin label of each coefficient matrix, if every coefficient matrix
+    /// describes a single spin space with a definite $`m_j`$, or `None` otherwise.
+    fn coefficient_matrix_spin_labels(&self) -> Result<Option<Vec<(u16, i16)>>, anyhow::Error>;
 
     // ----------------
     // Provided methods
@@ -117,6 +121,30 @@ impl StructureConstraint for SpinConstraint {
             SpinConstraint::Generalised(nspins, _) => *nspins as usize,
         }
     }
+
+    fn coefficient_matrix_spin_labels(&self) -> Result<Option<Vec<(u16, i16)>>, anyhow::Error> {
+        match self {
+            SpinConstraint::Restricted(_) | SpinConstraint::Generalised(_, _) => Ok(None),
+            SpinConstraint::Unrestricted(nspins, increasingm) => {
+                let twoj = nspins
+                    .checked_sub(1)
+                    .ok_or_else(|| format_err!("At least one spin space is required."))?;
+                let twoj_i16 = i16::try_from(twoj)?;
+                (0..*nspins)
+                    .map(|i| {
+                        let i_i16 = i16::try_from(i)?;
+                        let twomj = if *increasingm {
+                            2 * i_i16 - twoj_i16
+                        } else {
+                            twoj_i16 - 2 * i_i16
+                        };
+                        Ok((twoj, twomj))
+                    })
+                    .collect::<Result<Vec<_>, anyhow::Error>>()
+                    .map(Some)
+            }
+        }
+    }
 }
 
 impl fmt::Display for SpinConstraint {
@@ -186,6 +214,10 @@ impl StructureConstraint for SpinOrbitCoupled {
         match self {
             SpinOrbitCoupled::JAdapted(ncomps) => *ncomps as usize,
         }
+    }
+
+    fn coefficient_matrix_spin_labels(&self) -> Result<Option<Vec<(u16, i16)>>, anyhow::Error> {
+        Ok(None)
     }
 }
 
