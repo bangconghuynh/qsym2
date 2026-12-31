@@ -34,7 +34,7 @@ mod symmetry_transformation_tests;
 
 /// Enumerated type for managing the kind of symmetry transformation on an object.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "python", pyclass)]
+#[cfg_attr(feature = "python", pyclass(from_py_object))]
 pub enum SymmetryTransformationKind {
     /// Spatial-only transformation.
     #[default]

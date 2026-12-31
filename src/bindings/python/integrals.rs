@@ -71,7 +71,7 @@ pub enum PyShellOrder {
 
 /// Python-exposed enumerated type indicating the shell type.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 pub enum ShellType {
     /// Variant for a pure shell.
     Pure,
@@ -101,7 +101,7 @@ pub enum ShellType {
 // ===================
 
 /// Python-exposed structure to marshall basis angular order information between Python and Rust.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyBasisAngularOrder {
     /// A vector of tuples, each of which provides information for one basis atom in the form
@@ -216,16 +216,6 @@ impl PyBasisAngularOrder {
                     .map_err(|err| PyValueError::new_err(err.to_string()))?
                     .read_1d::<usize>()
                     .map_err(|err| PyValueError::new_err(err.to_string()))?;
-                // .iter()
-                // .zip(shell_types.iter())
-                // .flat_map(|(&idx, shell_type)| {
-                //     if *shell_type == -1 {
-                //         vec![idx, idx]
-                //     } else {
-                //         vec![idx]
-                //     }
-                // })
-                // .collect::<Vec<_>>();
                 let nuclei = sp_group
                     .dataset("structure/nuclei")
                     .map_err(|err| PyValueError::new_err(err.to_string()))?
@@ -282,9 +272,6 @@ impl PyBasisAngularOrder {
                         } else {
                             // Pure D shell or higher
                             let l = shell_type.unsigned_abs();
-                            // let l_usize = l
-                            //     .to_usize()
-                            //     .unwrap_or_else(|| panic!("Unable to convert the angular momentum value `|{shell_type}|` to `usize`."));
                             basis_atoms_map.entry(*atom_idx).or_default().push((
                                 l,
                                 ShellType::Pure,
@@ -395,7 +382,7 @@ impl PyBasisAngularOrder {
 
 /// Python-exposed enumerated type to marshall basis spin constraint information between Rust and
 /// Python.
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PySpinConstraint {
     /// Variant for restricted spin constraint. Only two spin spaces are exposed.
@@ -437,7 +424,7 @@ impl TryFrom<SpinConstraint> for PySpinConstraint {
 
 /// Python-exposed enumerated type to marshall basis spin--orbit-coupled layout in the coupled
 /// treatment of spin and spatial degrees of freedom between Rust and Python.
-#[pyclass(eq, eq_int)]
+#[pyclass(eq, eq_int, from_py_object)]
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PySpinOrbitCoupled {
     /// Variant for two-component $`j`$-adapted basis functions.
@@ -547,7 +534,7 @@ impl TryFrom<PyStructureConstraint> for SpinOrbitCoupled {
 }
 
 #[cfg(feature = "integrals")]
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 /// Python-exposed structure to marshall basis shell contraction information between Rust and
 /// Python.

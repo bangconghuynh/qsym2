@@ -38,7 +38,7 @@ type C128 = Complex<f64>;
 // ==================
 
 /// Python-exposed structure to marshall real electron density information between Rust and Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyDensityReal {
     /// A boolean indicating if inner products involving this density should be the
@@ -114,7 +114,7 @@ impl PyDensityReal {
 }
 
 /// Python-exposed structure to marshall complex electron density information between Rust and Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyDensityComplex {
     /// A boolean indicating if inner products involving this density should be the

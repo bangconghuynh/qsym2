@@ -36,7 +36,7 @@ type C128 = Complex<f64>;
 
 /// Python-exposed structure to marshall real vibrational coordinate collections between Rust and
 /// Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyVibrationalCoordinateCollectionReal {
     /// The real coefficients for the vibrational coordinates of this collection.
@@ -120,7 +120,7 @@ impl PyVibrationalCoordinateCollectionReal {
 /// * `coefficients` - The complex coefficients for the vibrational coordinates of this collection.
 /// * `frequencies` - The complex vibrational frequencies.
 /// * `threshold` - The threshold for comparisons.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyVibrationalCoordinateCollectionComplex {
     /// The complex coefficients for the vibrational coordinates of this collection.

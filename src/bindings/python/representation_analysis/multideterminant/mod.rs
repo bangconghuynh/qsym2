@@ -43,7 +43,7 @@ type C128 = Complex<f64>;
 // ~~~~
 //
 /// Python-exposed structure to marshall real multi-determinant information between Rust and Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PyMultiDeterminantsReal {
     /// The basis of Slater determinants in which the multi-determinantal states are expressed.
@@ -344,7 +344,7 @@ impl PyMultiDeterminantsReal {
 //
 /// Python-exposed structure to marshall complex multi-determinant information between Rust and
 /// Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PyMultiDeterminantsComplex {
     /// The basis of Slater determinants in which the multi-determinantal states are expressed.

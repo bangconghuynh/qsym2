@@ -33,7 +33,7 @@ use crate::symmetry::symmetry_element_order::ElementOrder;
 // ----------
 
 /// Python-exposed structure to marshall molecular structure information between Rust and Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyMolecule {
     /// The ordinary atoms in the molecule.

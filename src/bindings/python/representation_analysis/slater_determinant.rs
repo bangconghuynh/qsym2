@@ -52,7 +52,7 @@ type C128 = Complex<f64>;
 
 /// Python-exposed structure to marshall real Slater determinant information between Rust and
 /// Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PySlaterDeterminantReal {
     /// The structure constraint applied to the coefficients of the determinant.
@@ -256,7 +256,7 @@ where
 // ~~~~~~~
 
 /// Python-exposed structure to marshall complex Slater determinant information between Rust and Python.
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PySlaterDeterminantComplex {
     /// The structure constraint applied to the coefficients of the determinant.
