@@ -131,6 +131,13 @@ where
             format_err!("No atomic-orbital overlap matrix found for RDM overlap calculation.")
         })?;
         let sao_h = metric_h.unwrap_or(sao);
+        let nbas = self.baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
+        ensure!(
+            sao.shape() == [nbas, nbas] && sao_h.shape() == [nbas, nbas],
+            "Unexpected shapes of the atomic-orbital overlap matrices: {nbas}×{nbas} expected, but {} and {} found.",
+            sao.shape().iter().join("×"),
+            sao_h.shape().iter().join("×"),
+        );
 
         let r = self
             .rdms()
