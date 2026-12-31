@@ -134,12 +134,11 @@ where
                 match (self.complex_conjugated, other.complex_conjugated) {
                     (false, false) => cw_o.t().mapv(|x| x.conj()).dot(sao).dot(&cx_o),
                     (true, false) => cw_o.t().mapv(|x| x.conj()).dot(sao_h).dot(&cx_o),
-                    (false, true) => cx_o
+                    (false, true) => cw_o
                         .t()
                         .mapv(|x| x.conj())
-                        .dot(sao_h)
-                        .dot(&cw_o)
-                        .mapv(|x| x.conj()),
+                        .dot(&sao_h.mapv(|x| x.conj()))
+                        .dot(&cx_o),
                     (true, true) => cw_o.t().mapv(|x| x.conj()).dot(&sao.t()).dot(&cx_o),
                 }
             };

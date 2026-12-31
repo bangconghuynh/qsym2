@@ -565,6 +565,7 @@ where
                     .baos(self.baos.clone())
                     .mol(self.mol)
                     .complex_symmetric(self.complex_symmetric)
+                    .complex_conjugated(self.complex_conjugated)
                     .rdms(vec![rdm2_arr])
                     .threshold(self.threshold)
                     .build()
