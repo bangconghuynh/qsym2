@@ -3,7 +3,7 @@ use nalgebra::{ComplexField, Vector3};
 use ndarray::linalg::kron;
 use ndarray::{Array1, Array2, Array3, Array4, Axis, Ix4, array, s};
 use ndarray_einsum::einsum;
-use ndarray_linalg::assert_close_l2;
+use ndarray_linalg::{Cholesky, Diag, SolveTriangular, UPLO, assert_close_l2};
 use num::ToPrimitive;
 use num_complex::Complex;
 
@@ -2180,7 +2180,7 @@ fn test_rdm_transformations_2rdm() {
 }
 
 #[test]
-fn test_rdm_overlap_from_slater_determinant() {
+fn test_rdm_overlap_from_slater_determinant_spin_constraint() {
     let emap = ElementMap::new();
     let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
     let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
@@ -2256,12 +2256,11 @@ fn test_rdm_overlap_from_slater_determinant() {
     // -----
     // 1-RDM
     // -----
+    // 1 electron: ⟨¹Γ_I|¹Γ_J⟩ = |⟨Ψ_I|Ψ_J⟩|² (sesquilinear) or ⟨Ψ_I|Ψ_J⟩² (complex-symmetric)
     for complex_symmetric in [false, true] {
-        // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        // 1 electron: ⟨¹Γ_I|¹Γ_J⟩ = |⟨Ψ_I|Ψ_J⟩|² (sesquilinear) or ⟨Ψ_I|Ψ_J⟩² (complex-symmetric)
-        // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
+        // ~~~~~~~~~~~~
         // Unrestricted
+        // ~~~~~~~~~~~~
         let sao = if complex_symmetric {
             &sao_1c_h
         } else {
@@ -2309,15 +2308,1039 @@ fn test_rdm_overlap_from_slater_determinant() {
         let rdm1_ov = rdm1_unres_c_i
             .overlap(&rdm1_unres_c_j, Some(&sao_1c), Some(&sao_1c_h))
             .unwrap();
+        let rdm1_ov_t = rdm1_unres_c_j
+            .overlap(&rdm1_unres_c_i, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
 
         if complex_symmetric {
-            assert_abs_diff_eq!(rdm1_ov, det_ov.powi(2), epsilon = 1e-12)
+            assert_abs_diff_eq!(rdm1_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm1_ov, rdm1_ov_t, epsilon = 1e-12);
         } else {
             assert_abs_diff_eq!(
                 rdm1_ov,
                 Complex::from(det_ov.abs().powi(2)),
                 epsilon = 1e-12
-            )
+            );
+            assert_abs_diff_eq!(rdm1_ov, rdm1_ov_t.conj(), epsilon = 1e-12);
+        };
+
+        // ~~~~~~~~~~~
+        // Generalised
+        // ~~~~~~~~~~~
+        let sao = if complex_symmetric {
+            &sao_2c_h
+        } else {
+            &sao_2c
+        };
+        let det_gen_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n2c, 35, sao, complex_symmetric)])
+            .occupations(&[array![0.0, 1.0, 0.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Generalised(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_gen_c_i = det_gen_c_i.to_rdm1().unwrap();
+
+        let det_gen_c_j = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n2c, 59, sao, complex_symmetric)])
+            .occupations(&[array![1.0, 0.0, 0.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Generalised(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_gen_c_j = det_gen_c_j.to_rdm1().unwrap();
+
+        let det_ov = det_gen_c_i
+            .overlap(&det_gen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm1_ov = rdm1_gen_c_i
+            .overlap(&rdm1_gen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm1_ov_t = rdm1_gen_c_j
+            .overlap(&rdm1_gen_c_i, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+
+        if complex_symmetric {
+            assert_abs_diff_eq!(rdm1_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm1_ov, rdm1_ov_t, epsilon = 1e-12);
+        } else {
+            assert_abs_diff_eq!(
+                rdm1_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+            assert_abs_diff_eq!(rdm1_ov, rdm1_ov_t.conj(), epsilon = 1e-12);
         };
     }
+
+    // -----
+    // 2-RDM
+    // -----
+    // 2 electrons: ⟨²Γ_I|²Γ_J⟩ = |⟨Ψ_I|Ψ_J⟩|² (sesquilinear) or ⟨Ψ_I|Ψ_J⟩² (complex-symmetric)
+    for complex_symmetric in [false, true] {
+        // ~~~~~~~~~~
+        // Restricted
+        // ~~~~~~~~~~
+        let sao = if complex_symmetric {
+            &sao_1c_h
+        } else {
+            &sao_1c
+        };
+
+        let det_res_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n1c, 20, sao, complex_symmetric)])
+            .occupations(&[array![0.0, 1.0, 0.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Restricted(2))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_res_c_i = det_res_c_i.to_rdm2().unwrap();
+        let rdm2_resgen_c_i = det_res_c_i.to_generalised().to_rdm2().unwrap();
+
+        let det_res_c_j = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n1c, 49, sao, complex_symmetric)])
+            .occupations(&[array![0.0, 0.0, 1.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Restricted(2))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_res_c_j = det_res_c_j.to_rdm2().unwrap();
+        let rdm2_resgen_c_j = det_res_c_j.to_generalised().to_rdm2().unwrap();
+
+        let det_ov = det_res_c_i
+            .overlap(&det_res_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_ov = rdm2_res_c_i
+            .overlap(&rdm2_res_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_ov_t = rdm2_res_c_j
+            .overlap(&rdm2_res_c_i, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_gen_ov = rdm2_resgen_c_i
+            .overlap(&rdm2_resgen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+
+        if complex_symmetric {
+            assert_abs_diff_eq!(rdm2_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t, epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_gen_ov, det_ov.powi(2), epsilon = 1e-12);
+        } else {
+            assert_abs_diff_eq!(
+                rdm2_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t.conj(), epsilon = 1e-12);
+            assert_abs_diff_eq!(
+                rdm2_gen_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+        }
+
+        // ~~~~~~~~~~~~
+        // Unrestricted
+        // ~~~~~~~~~~~~
+        let sao = if complex_symmetric {
+            &sao_1c_h
+        } else {
+            &sao_1c
+        };
+
+        // αβ
+        let det_unres_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[
+                det_c_arr(n1c, 29, sao, complex_symmetric),
+                det_c_arr(n1c, 37, sao, complex_symmetric),
+            ])
+            .occupations(&[
+                array![0.0, 1.0, 0.0, 0.0, 0.0],
+                array![1.0, 0.0, 0.0, 0.0, 0.0],
+            ])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Unrestricted(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_unres_c_i = det_unres_c_i.to_rdm2().unwrap();
+        let rdm2_unresgen_c_i = det_unres_c_i.to_generalised().to_rdm2().unwrap();
+
+        let det_unres_c_j = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[
+                det_c_arr(n1c, 49, sao, complex_symmetric),
+                det_c_arr(n1c, 11, sao, complex_symmetric),
+            ])
+            .occupations(&[
+                array![0.0, 0.0, 1.0, 0.0, 0.0],
+                array![0.0, 1.0, 0.0, 0.0, 0.0],
+            ])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Unrestricted(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_unres_c_j = det_unres_c_j.to_rdm2().unwrap();
+        let rdm2_unresgen_c_j = det_unres_c_j.to_generalised().to_rdm2().unwrap();
+
+        let det_ov = det_unres_c_i
+            .overlap(&det_unres_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_ov = rdm2_unres_c_i
+            .overlap(&rdm2_unres_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_ov_t = rdm2_unres_c_j
+            .overlap(&rdm2_unres_c_i, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_gen_ov = rdm2_unresgen_c_i
+            .overlap(&rdm2_unresgen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+
+        if complex_symmetric {
+            assert_abs_diff_eq!(rdm2_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t, epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_gen_ov, det_ov.powi(2), epsilon = 1e-12);
+        } else {
+            assert_abs_diff_eq!(
+                rdm2_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t.conj(), epsilon = 1e-12);
+            assert_abs_diff_eq!(
+                rdm2_gen_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+        };
+
+        // αα
+        let det_unres_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[
+                det_c_arr(n1c, 29, sao, complex_symmetric),
+                det_c_arr(n1c, 37, sao, complex_symmetric),
+            ])
+            .occupations(&[
+                array![1.0, 1.0, 0.0, 0.0, 0.0],
+                array![0.0, 0.0, 0.0, 0.0, 0.0],
+            ])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Unrestricted(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_unres_c_i = det_unres_c_i.to_rdm2().unwrap();
+        let rdm2_unresgen_c_i = det_unres_c_i.to_generalised().to_rdm2().unwrap();
+
+        let det_unres_c_j = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[
+                det_c_arr(n1c, 49, sao, complex_symmetric),
+                det_c_arr(n1c, 11, sao, complex_symmetric),
+            ])
+            .occupations(&[
+                array![0.0, 0.0, 1.0, 1.0, 0.0],
+                array![0.0, 0.0, 0.0, 0.0, 0.0],
+            ])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Unrestricted(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_unres_c_j = det_unres_c_j.to_rdm2().unwrap();
+        let rdm2_unresgen_c_j = det_unres_c_j.to_generalised().to_rdm2().unwrap();
+
+        let det_ov = det_unres_c_i
+            .overlap(&det_unres_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_ov = rdm2_unres_c_i
+            .overlap(&rdm2_unres_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_ov_t = rdm2_unres_c_j
+            .overlap(&rdm2_unres_c_i, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_gen_ov = rdm2_unresgen_c_i
+            .overlap(&rdm2_unresgen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+
+        if complex_symmetric {
+            assert_abs_diff_eq!(rdm2_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t, epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_gen_ov, det_ov.powi(2), epsilon = 1e-12);
+        } else {
+            assert_abs_diff_eq!(
+                rdm2_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t.conj(), epsilon = 1e-12);
+            assert_abs_diff_eq!(
+                rdm2_gen_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+        };
+
+        // ~~~~~~~~~~~
+        // Generalised
+        // ~~~~~~~~~~~
+        let sao = if complex_symmetric {
+            &sao_2c_h
+        } else {
+            &sao_2c
+        };
+        let det_gen_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n2c, 35, sao, complex_symmetric)])
+            .occupations(&[array![0.0, 1.0, 0.0, 1.0, 0.0]])
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Generalised(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_gen_c_i = det_gen_c_i.to_rdm2().unwrap();
+
+        let det_gen_c_j = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n2c, 59, sao, complex_symmetric)])
+            .occupations(&[array![1.0, 0.0, 0.0, 0.0, 1.0]])
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Generalised(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_gen_c_j = det_gen_c_j.to_rdm2().unwrap();
+
+        let det_ov = det_gen_c_i
+            .overlap(&det_gen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm2_ov = rdm2_gen_c_i
+            .overlap(&rdm2_gen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm2_ov_t = rdm2_gen_c_j
+            .overlap(&rdm2_gen_c_i, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+
+        if complex_symmetric {
+            assert_abs_diff_eq!(rdm2_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t, epsilon = 1e-12);
+        } else {
+            assert_abs_diff_eq!(
+                rdm2_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t.conj(), epsilon = 1e-12);
+        }
+    }
+}
+
+#[test]
+fn test_rdm_overlap_from_slater_determinant_jadapted() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+    let bs12e = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs12o = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32e = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32o = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+
+    let batm_b0_soc = BasisAtom::new(&atm_b0, &[bs12e.clone(), bs32e.clone(), bs32o.clone()]);
+    let batm_f0_soc = BasisAtom::new(&atm_f0, &[bs12o.clone(), bs32e.clone()]);
+    let batm_f1_soc = BasisAtom::new(&atm_f1, &[bs12e.clone(), bs32o.clone()]);
+    let batm_f2_soc = BasisAtom::new(&atm_f2, &[bs12o.clone(), bs32o.clone()]);
+    let batm_f3_soc = BasisAtom::new(&atm_f3, &[bs12e.clone(), bs32o.clone()]);
+
+    let bao_bf4_soc = BasisAngularOrder::new(&[
+        batm_b0_soc,
+        batm_f0_soc,
+        batm_f1_soc,
+        batm_f2_soc,
+        batm_f3_soc,
+    ]);
+    let n2c = bao_bf4_soc.n_funcs();
+
+    let seed_2c = Array2::<Complex<f64>>::from_shape_fn((n2c, n2c), |(i, j)| {
+        Complex::new(
+            ((8 * i * i + 16 * i * j + 12 * j) % 19).to_f64().unwrap(),
+            ((2 * i + 29 * j * j + 79 * i * j) % 29).to_f64().unwrap(),
+        ) / 53.0
+    });
+    let sao_2c = seed_2c.dot(&seed_2c.t().map(|v| v.conj()));
+    let sao_2c_h = (&seed_2c + &seed_2c.t()) / 2.0;
+
+    let det_c_arr =
+        |n: usize, offset: usize, sao: &Array2<Complex<f64>>, complex_symmetric: bool| {
+            let c = Array2::<Complex<f64>>::from_shape_fn((n, 5), |(i, j)| {
+                Complex::new(
+                    ((7 * i * i + 9 * i * j + 12 * j + offset) % 21)
+                        .to_f64()
+                        .unwrap(),
+                    ((2 * i + 3 * j * j + i * j + offset) % 83)
+                        .to_f64()
+                        .unwrap(),
+                ) / 44.0
+            });
+            let norm = if complex_symmetric {
+                c.t().dot(sao).dot(&c).diag().map(|v| v.sqrt())
+            } else {
+                c.t()
+                    .map(|v| v.conj())
+                    .dot(sao)
+                    .dot(&c)
+                    .diag()
+                    .map(|v| v.sqrt())
+            }
+            .insert_axis(Axis(0));
+            c / norm
+        };
+
+    // -----
+    // 1-RDM
+    // -----
+    // 1 electron: ⟨¹Γ_I|¹Γ_J⟩ = |⟨Ψ_I|Ψ_J⟩|² (sesquilinear) or ⟨Ψ_I|Ψ_J⟩² (complex-symmetric)
+    for complex_symmetric in [false, true] {
+        let sao = if complex_symmetric {
+            &sao_2c_h
+        } else {
+            &sao_2c
+        };
+        let det_soc_c_i = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+            .coefficients(&[det_c_arr(n2c, 29, sao, complex_symmetric)])
+            .occupations(&[array![0.0, 1.0, 0.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4_soc])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_soc_c_i = det_soc_c_i.to_rdm1().unwrap();
+
+        let det_soc_c_j = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+            .coefficients(&[det_c_arr(n2c, 49, sao, complex_symmetric)])
+            .occupations(&[array![0.0, 0.0, 1.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4_soc])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_soc_c_j = det_soc_c_j.to_rdm1().unwrap();
+
+        let det_ov = det_soc_c_i
+            .overlap(&det_soc_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm1_ov = rdm1_soc_c_i
+            .overlap(&rdm1_soc_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm1_ov_t = rdm1_soc_c_j
+            .overlap(&rdm1_soc_c_i, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+
+        if complex_symmetric {
+            assert_abs_diff_eq!(rdm1_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm1_ov, rdm1_ov_t, epsilon = 1e-12);
+        } else {
+            assert_abs_diff_eq!(
+                rdm1_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+            assert_abs_diff_eq!(rdm1_ov, rdm1_ov_t.conj(), epsilon = 1e-12);
+        };
+    }
+
+    // -----
+    // 2-RDM
+    // -----
+    // 2 electrons: ⟨²Γ_I|²Γ_J⟩ = |⟨Ψ_I|Ψ_J⟩|² (sesquilinear) or ⟨Ψ_I|Ψ_J⟩² (complex-symmetric)
+    for complex_symmetric in [false, true] {
+        let sao = if complex_symmetric {
+            &sao_2c_h
+        } else {
+            &sao_2c
+        };
+
+        let det_soc_c_i = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+            .coefficients(&[det_c_arr(n2c, 20, sao, complex_symmetric)])
+            .occupations(&[array![0.0, 1.0, 1.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4_soc])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_soc_c_i = det_soc_c_i.to_rdm2().unwrap();
+
+        let det_soc_c_j = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+            .coefficients(&[det_c_arr(n2c, 49, sao, complex_symmetric)])
+            .occupations(&[array![1.0, 1.0, 0.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4_soc])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm2_soc_c_j = det_soc_c_j.to_rdm2().unwrap();
+
+        let det_ov = det_soc_c_i
+            .overlap(&det_soc_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm2_ov = rdm2_soc_c_i
+            .overlap(&rdm2_soc_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        let rdm2_ov_t = rdm2_soc_c_j
+            .overlap(&rdm2_soc_c_i, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+
+        if complex_symmetric {
+            assert_abs_diff_eq!(rdm2_ov, det_ov.powi(2), epsilon = 1e-12);
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t, epsilon = 1e-12);
+        } else {
+            assert_abs_diff_eq!(
+                rdm2_ov,
+                Complex::from(det_ov.abs().powi(2)),
+                epsilon = 1e-12
+            );
+            assert_abs_diff_eq!(rdm2_ov, rdm2_ov_t.conj(), epsilon = 1e-12);
+        }
+    }
+}
+
+#[test]
+fn test_rdm_overlap_spin_constraint_consistency() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+    let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
+    let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
+
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone()]);
+    let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p, bsp_c]);
+
+    let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
+    let n1c = bao_bf4.n_funcs();
+    let n2c = 2 * n1c;
+
+    let seed_1c = Array2::<Complex<f64>>::from_shape_fn((n1c, n1c), |(i, j)| {
+        Complex::new(
+            ((7 * i * i + 11 * i * j + 13 * j) % 17).to_f64().unwrap(),
+            ((5 * i + 23 * j * j + 29 * i * j) % 19).to_f64().unwrap(),
+        ) / 13.0
+    });
+    let sao_1c = seed_1c.dot(&seed_1c.t().map(|v| v.conj()));
+    let sao_1c_h = (&seed_1c + &seed_1c.t()) / 2.0;
+
+    let mut sao_2c = Array2::<Complex<f64>>::zeros((n2c, n2c));
+    sao_2c.slice_mut(s![0..n1c, 0..n1c]).assign(&sao_1c);
+    sao_2c.slice_mut(s![n1c..n2c, n1c..n2c]).assign(&sao_1c);
+    let mut sao_2c_h = Array2::<Complex<f64>>::zeros((n2c, n2c));
+    sao_2c_h.slice_mut(s![0..n1c, 0..n1c]).assign(&sao_1c_h);
+    sao_2c_h.slice_mut(s![n1c..n2c, n1c..n2c]).assign(&sao_1c_h);
+
+    let det_c_arr =
+        |n: usize, offset: usize, sao: &Array2<Complex<f64>>, complex_symmetric: bool| {
+            let c = Array2::<Complex<f64>>::from_shape_fn((n, 5), |(i, j)| {
+                Complex::new(
+                    ((3 * i * i + 7 * i * j + 2 * j + offset) % 11)
+                        .to_f64()
+                        .unwrap(),
+                    ((5 * i + 4 * j * j + i * j + offset) % 13)
+                        .to_f64()
+                        .unwrap(),
+                ) / 13.0
+            });
+            let norm = if complex_symmetric {
+                c.t().dot(sao).dot(&c).diag().map(|v| v.sqrt())
+            } else {
+                c.t()
+                    .map(|v| v.conj())
+                    .dot(sao)
+                    .dot(&c)
+                    .diag()
+                    .map(|v| v.sqrt())
+            }
+            .insert_axis(Axis(0));
+            c / norm
+        };
+
+    for complex_symmetric in [false, true] {
+        let sao = if complex_symmetric {
+            &sao_1c_h
+        } else {
+            &sao_1c
+        };
+
+        // ~~~~~~~~~~
+        // Restricted
+        // ~~~~~~~~~~
+        let det_res_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n1c, 19, sao, complex_symmetric)])
+            .occupations(&[array![1.0, 1.0, 1.0, 0.0, 0.0]])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Restricted(2))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_res_c_i = det_res_c_i.to_rdm1().unwrap();
+        let rdm1_resgen_c_i = det_res_c_i.to_generalised().to_rdm1().unwrap();
+        let rdm2_res_c_i = det_res_c_i.to_rdm2().unwrap();
+        let rdm2_resgen_c_i = det_res_c_i.to_generalised().to_rdm2().unwrap();
+
+        let det_res_c_j = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n1c, 49, sao, complex_symmetric)])
+            .occupations(&[array![1.0, 0.0, 1.0, 1.0, 0.0]])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Restricted(2))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_res_c_j = det_res_c_j.to_rdm1().unwrap();
+        let rdm1_resgen_c_j = det_res_c_j.to_generalised().to_rdm1().unwrap();
+        let rdm2_res_c_j = det_res_c_j.to_rdm2().unwrap();
+        let rdm2_resgen_c_j = det_res_c_j.to_generalised().to_rdm2().unwrap();
+
+        let rdm1_ov = rdm1_res_c_i
+            .overlap(&rdm1_res_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm1_gen_ov = rdm1_resgen_c_i
+            .overlap(&rdm1_resgen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        assert_abs_diff_eq!(rdm1_ov, rdm1_gen_ov, epsilon = 1e-10);
+
+        let rdm2_ov = rdm2_res_c_i
+            .overlap(&rdm2_res_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_gen_ov = rdm2_resgen_c_i
+            .overlap(&rdm2_resgen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        assert_abs_diff_eq!(rdm2_ov, rdm2_gen_ov, epsilon = 1e-10);
+
+        // ~~~~~~~~~~~~
+        // Unrestricted
+        // ~~~~~~~~~~~~
+        let det_unres_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[
+                det_c_arr(n1c, 29, sao, complex_symmetric),
+                det_c_arr(n1c, 37, sao, complex_symmetric),
+            ])
+            .occupations(&[
+                array![1.0, 1.0, 1.0, 1.0, 0.0],
+                array![1.0, 0.0, 1.0, 1.0, 0.0],
+            ])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Unrestricted(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_unres_c_i = det_unres_c_i.to_rdm1().unwrap();
+        let rdm1_unresgen_c_i = det_unres_c_i.to_generalised().to_rdm1().unwrap();
+        let rdm2_unres_c_i = det_unres_c_i.to_rdm2().unwrap();
+        let rdm2_unresgen_c_i = det_unres_c_i.to_generalised().to_rdm2().unwrap();
+
+        let det_unres_c_j = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[
+                det_c_arr(n1c, 49, sao, complex_symmetric),
+                det_c_arr(n1c, 11, sao, complex_symmetric),
+            ])
+            .occupations(&[
+                array![1.0, 1.0, 1.0, 1.0, 0.0],
+                array![0.0, 1.0, 0.0, 1.0, 1.0],
+            ])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Unrestricted(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_unres_c_j = det_unres_c_j.to_rdm1().unwrap();
+        let rdm1_unresgen_c_j = det_unres_c_j.to_generalised().to_rdm1().unwrap();
+        let rdm2_unres_c_j = det_unres_c_j.to_rdm2().unwrap();
+        let rdm2_unresgen_c_j = det_unres_c_j.to_generalised().to_rdm2().unwrap();
+
+        let rdm1_ov = rdm1_unres_c_i
+            .overlap(&rdm1_unres_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm1_gen_ov = rdm1_unresgen_c_i
+            .overlap(&rdm1_unresgen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        assert_abs_diff_eq!(rdm1_ov, rdm1_gen_ov, epsilon = 1e-10);
+
+        let rdm2_ov = rdm2_unres_c_i
+            .overlap(&rdm2_unres_c_j, Some(&sao_1c), Some(&sao_1c_h))
+            .unwrap();
+        let rdm2_gen_ov = rdm2_unresgen_c_i
+            .overlap(&rdm2_unresgen_c_j, Some(&sao_2c), Some(&sao_2c_h))
+            .unwrap();
+        assert_abs_diff_eq!(rdm2_ov, rdm2_gen_ov, epsilon = 1e-10);
+    }
+}
+
+#[test]
+fn test_rdm_overlap_normalisation() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+
+    // --------------
+    // SpinConstraint
+    // --------------
+    let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
+    let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
+
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone()]);
+    let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p, bsp_c]);
+
+    let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
+    let n1c = bao_bf4.n_funcs();
+    let n2c = 2 * n1c;
+
+    let seed_1c = Array2::<Complex<f64>>::from_shape_fn((n1c, n1c), |(i, j)| {
+        Complex::new(
+            ((7 * i * i + 11 * i * j + 13 * j) % 17).to_f64().unwrap(),
+            ((5 * i + 23 * j * j + 29 * i * j) % 19).to_f64().unwrap(),
+        ) / 13.0
+    });
+    let sao_1c = seed_1c.dot(&seed_1c.t().map(|v| v.conj()));
+    let sao_1c_h = (&seed_1c + &seed_1c.t()) / 2.0;
+
+    let mut sao_2c = Array2::<Complex<f64>>::zeros((n2c, n2c));
+    sao_2c.slice_mut(s![0..n1c, 0..n1c]).assign(&sao_1c);
+    sao_2c.slice_mut(s![n1c..n2c, n1c..n2c]).assign(&sao_1c);
+    let mut sao_2c_h = Array2::<Complex<f64>>::zeros((n2c, n2c));
+    sao_2c_h.slice_mut(s![0..n1c, 0..n1c]).assign(&sao_1c_h);
+    sao_2c_h.slice_mut(s![n1c..n2c, n1c..n2c]).assign(&sao_1c_h);
+
+    let det_c_arr =
+        |n: usize, offset: usize, sao: &Array2<Complex<f64>>, complex_symmetric: bool| {
+            let c = Array2::<Complex<f64>>::from_shape_fn((n, 5), |(i, j)| {
+                Complex::new(
+                    ((3 * i * i + 7 * i * j + 2 * j + offset) % 11)
+                        .to_f64()
+                        .unwrap(),
+                    ((5 * i + 4 * j * j + i * j + offset) % 13)
+                        .to_f64()
+                        .unwrap(),
+                ) / 13.0
+            });
+            let norm = if complex_symmetric {
+                c.t().dot(sao).dot(&c).diag().map(|v| v.sqrt())
+            } else {
+                c.t()
+                    .map(|v| v.conj())
+                    .dot(sao)
+                    .dot(&c)
+                    .diag()
+                    .map(|v| v.sqrt())
+            }
+            .insert_axis(Axis(0));
+            c / norm
+        };
+
+    // Orthonormalises the columns of `c` with respect to `sao`. If C† S C = L L†, then
+    // C' = C L^{-†} satisfies C'† S C' = I, and C' spans the same space as C.
+    let orthonormalise = |c: &Array2<Complex<f64>>, sao: &Array2<Complex<f64>>| {
+        let c_h = c.t().mapv(|v| v.conj());
+        let mo_ov = c_h.dot(sao).dot(c);
+        let l = mo_ov.cholesky(UPLO::Lower).unwrap();
+        // L X = C†  ⟹  X = L⁻¹ C† = C'†
+        let c_orth_h = l
+            .solve_triangular(UPLO::Lower, Diag::NonUnit, &c_h)
+            .unwrap();
+        c_orth_h.t().mapv(|v| v.conj())
+    };
+
+    // ~~~~~~~~~~
+    // Restricted
+    // ~~~~~~~~~~
+    let det_res_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+        .coefficients(&[orthonormalise(&det_c_arr(n1c, 19, &sao_1c, false), &sao_1c)])
+        .occupations(&[array![1.0, 1.0, 1.0, 0.0, 0.0]])
+        .baos(vec![&bao_bf4])
+        .mol(&mol_bf4)
+        .structure_constraint(SpinConstraint::Restricted(2))
+        .complex_symmetric(false)
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    let ne = det_res_c_i.nelectrons();
+    let rdm1_res_c_i = det_res_c_i.to_rdm1().unwrap();
+    let rdm1_resgen_c_i = det_res_c_i.to_generalised().to_rdm1().unwrap();
+    let rdm2_res_c_i = det_res_c_i.to_rdm2().unwrap();
+    let rdm2_resgen_c_i = det_res_c_i.to_generalised().to_rdm2().unwrap();
+
+    let rdm1_norm = rdm1_res_c_i
+        .overlap(&rdm1_res_c_i, Some(&sao_1c), Some(&sao_1c_h))
+        .unwrap();
+    let rdm1_gen_norm = rdm1_resgen_c_i
+        .overlap(&rdm1_resgen_c_i, Some(&sao_2c), Some(&sao_2c_h))
+        .unwrap();
+    assert_abs_diff_eq!(rdm1_norm, Complex::from(ne), epsilon = 1e-12);
+    assert_abs_diff_eq!(rdm1_gen_norm, Complex::from(ne), epsilon = 1e-12);
+
+    let rdm2_norm = rdm2_res_c_i
+        .overlap(&rdm2_res_c_i, Some(&sao_1c), Some(&sao_1c_h))
+        .unwrap();
+    let rdm2_gen_norm = rdm2_resgen_c_i
+        .overlap(&rdm2_resgen_c_i, Some(&sao_2c), Some(&sao_2c_h))
+        .unwrap();
+    assert_abs_diff_eq!(
+        rdm2_norm,
+        Complex::from(ne * (ne - 1.0) / 2.0),
+        epsilon = 1e-12
+    );
+    assert_abs_diff_eq!(
+        rdm2_gen_norm,
+        Complex::from(ne * (ne - 1.0) / 2.0),
+        epsilon = 1e-12
+    );
+
+    // ~~~~~~~~~~~~
+    // Unrestricted
+    // ~~~~~~~~~~~~
+    let det_unres_c_i = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+        .coefficients(&[
+            orthonormalise(&det_c_arr(n1c, 29, &sao_1c, false), &sao_1c),
+            orthonormalise(&det_c_arr(n1c, 37, &sao_1c, false), &sao_1c),
+        ])
+        .occupations(&[
+            array![1.0, 1.0, 1.0, 1.0, 1.0],
+            array![1.0, 0.0, 1.0, 1.0, 0.0],
+        ])
+        .baos(vec![&bao_bf4])
+        .mol(&mol_bf4)
+        .structure_constraint(SpinConstraint::Unrestricted(2, false))
+        .complex_symmetric(false)
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    let ne = det_unres_c_i.nelectrons();
+    let rdm1_unres_c_i = det_unres_c_i.to_rdm1().unwrap();
+    let rdm1_unresgen_c_i = det_unres_c_i.to_generalised().to_rdm1().unwrap();
+    let rdm2_unres_c_i = det_unres_c_i.to_rdm2().unwrap();
+    let rdm2_unresgen_c_i = det_unres_c_i.to_generalised().to_rdm2().unwrap();
+
+    let rdm1_norm = rdm1_unres_c_i
+        .overlap(&rdm1_unres_c_i, Some(&sao_1c), Some(&sao_1c_h))
+        .unwrap();
+    let rdm1_gen_norm = rdm1_unresgen_c_i
+        .overlap(&rdm1_unresgen_c_i, Some(&sao_2c), Some(&sao_2c_h))
+        .unwrap();
+    assert_abs_diff_eq!(rdm1_norm, Complex::from(ne), epsilon = 1e-12);
+    assert_abs_diff_eq!(rdm1_gen_norm, Complex::from(ne), epsilon = 1e-12);
+
+    let rdm2_norm = rdm2_unres_c_i
+        .overlap(&rdm2_unres_c_i, Some(&sao_1c), Some(&sao_1c_h))
+        .unwrap();
+    let rdm2_gen_norm = rdm2_unresgen_c_i
+        .overlap(&rdm2_unresgen_c_i, Some(&sao_2c), Some(&sao_2c_h))
+        .unwrap();
+    assert_abs_diff_eq!(
+        rdm2_norm,
+        Complex::from(ne * (ne - 1.0) / 2.0),
+        epsilon = 1e-12
+    );
+    assert_abs_diff_eq!(
+        rdm2_gen_norm,
+        Complex::from(ne * (ne - 1.0) / 2.0),
+        epsilon = 1e-12
+    );
+
+    // ~~~
+    // SOC
+    // ~~~
+    let bs12e = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs12o = BasisShell::new(
+        1,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            1,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32e = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            true,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+    let bs32o = BasisShell::new(
+        3,
+        ShellOrder::Spinor(SpinorOrder::increasingm(
+            3,
+            false,
+            SpinorParticleType::Fermion(None),
+        )),
+    );
+
+    let batm_b0_soc = BasisAtom::new(
+        &atm_b0,
+        &[bs12e.clone(), bs12o.clone(), bs32e.clone(), bs32o.clone()],
+    );
+    let batm_f0_soc = BasisAtom::new(&atm_f0, &[bs12o.clone(), bs32o.clone()]);
+    let batm_f1_soc = BasisAtom::new(&atm_f1, &[bs12e.clone(), bs12o.clone()]);
+    let batm_f2_soc = BasisAtom::new(&atm_f2, &[bs12o.clone(), bs32o.clone()]);
+    let batm_f3_soc = BasisAtom::new(&atm_f3, &[bs32e.clone(), bs32o.clone()]);
+
+    let bao_bf4_soc = BasisAngularOrder::new(&[
+        batm_b0_soc,
+        batm_f0_soc,
+        batm_f1_soc,
+        batm_f2_soc,
+        batm_f3_soc,
+    ]);
+    let n2c = bao_bf4_soc.n_funcs();
+
+    let seed_2c = Array2::<Complex<f64>>::from_shape_fn((n2c, n2c), |(i, j)| {
+        Complex::new(
+            ((7 * i * i + 11 * i * j + 13 * j) % 17).to_f64().unwrap(),
+            ((5 * i + 23 * j * j + 29 * i * j) % 19).to_f64().unwrap(),
+        ) / 13.0
+    });
+    let sao_2c = seed_2c.dot(&seed_2c.t().map(|v| v.conj()));
+    let sao_2c_h = (&seed_2c + &seed_2c.t()) / 2.0;
+
+    let det_soc_c_i = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+        .coefficients(&[orthonormalise(&det_c_arr(n2c, 25, &sao_2c, false), &sao_2c)])
+        .occupations(&[array![1.0, 1.0, 1.0, 0.0, 0.0]])
+        .baos(vec![&bao_bf4_soc])
+        .mol(&mol_bf4)
+        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+        .complex_symmetric(false)
+        .threshold(1e-12)
+        .build()
+        .unwrap();
+    let ne = det_soc_c_i.nelectrons();
+    let rdm1_soc_c_i = det_soc_c_i.to_rdm1().unwrap();
+    let rdm2_soc_c_i = det_soc_c_i.to_rdm2().unwrap();
+
+    let rdm1_norm = rdm1_soc_c_i
+        .overlap(&rdm1_soc_c_i, Some(&sao_2c), Some(&sao_2c_h))
+        .unwrap();
+    assert_abs_diff_eq!(rdm1_norm, Complex::from(ne), epsilon = 1e-12);
+
+    let rdm2_norm = rdm2_soc_c_i
+        .overlap(&rdm2_soc_c_i, Some(&sao_2c), Some(&sao_2c_h))
+        .unwrap();
+    assert_abs_diff_eq!(
+        rdm2_norm,
+        Complex::from(ne * (ne - 1.0) / 2.0),
+        epsilon = 1e-12
+    );
 }
