@@ -9,8 +9,8 @@ license = "LGPL-3.0-or-later"
 
 [dependencies]
 anyhow = "1.0"
-approx = "0.5"
-bincode-next = { version = "3.1", features = ["serde"] }
+approx = { version = "0.5", features = ["num-complex"] }
+bincode-next = { version = "3.2", features = ["serde"] }
 bitvec = "1.1"
 byteorder = "1.5"
 clap = { version = "4.6", features = ["cargo", "derive"] }
@@ -20,43 +20,43 @@ derive_builder = "0.20"
 divisors = "0.2"
 duplicate = "2.0"
 factorial = "0.4"
-fraction = { version = "0.15", features = ["with-serde-support"] }
+fraction = { version = "0.17", features = ["with-serde-support"] }
 hdf5 = { package = "hdf5-metno", version = "0.15" }
 hdf5-sys = { package = "hdf5-metno-sys", version = "0.12", features = ["static"] }
 numeric-sort = "0.1"
-itertools = "0.14"
-indexmap = { version = "2.14", features = ["rayon", "serde"] }
+itertools = "0.16"
+indexmap = { version = "2.15", features = ["rayon", "serde"] }
 lazy_static = "1.5"
 log = "0.4"
 log4rs = { version = "1.4", features = ["file_appender", "pattern_encoder"] }
-nalgebra = { version = "0.34", features = ["serde-serialize"] }
+nalgebra = { version = "0.35", features = ["serde-serialize"] }
 ndarray = { version = "0.17", features = ["rayon", "serde"] }
 ndarray-csv = "0.5"
 ndarray-einsum = "0.9"
 ndarray-linalg = { version = "0.18", default-features = false }
 num = "0.4"
 num-complex = "0.4"
-num-modular = "0.6"
+num-modular = "0.7"
 num-ord = "0.1"
 num-traits = "0.2"
-numpy = { version = "0.27", optional = true }
+numpy = { version = "0.30", optional = true }
 ordered-float = "5.5"
 periodic_table = "0.5"
-phf = { version = "0.13", features = ["macros"] }
+phf = { version = "0.14", features = ["macros"] }
 primes = "0.4"
-pyo3 = { version = "0.27", features = ["extension-module", "indexmap", "num-complex", "hashbrown", "py-clone"], optional = true }
+pyo3 = { version = "0.30", features = ["extension-module", "indexmap", "num-complex", "hashbrown", "py-clone"], optional = true }
 pyo3-log = { version = "0.13", optional = true }
-rand = "0.9"
+rand = "0.10"
 rayon = "1.12"
 regex = "1.13"
-reqwest = { version = "0.12", features = ["blocking", "json"], optional = true }
+reqwest = { version = "0.13", features = ["blocking", "json"], optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_yaml = "0.9"
 
 [dev-dependencies]
 env_logger = "0.11"
 proptest = "1.12"
-serial_test = "3.5"
+serial_test = "4.0"
 
 [features]
 intel-mkl-static = ["ndarray-linalg/intel-mkl-static"]
