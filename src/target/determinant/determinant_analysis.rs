@@ -128,7 +128,7 @@ where
                     (false, false) => cw_o.t().dot(sao_h).dot(&cx_o),
                     (true, false) => cw_o.t().dot(sao).dot(&cx_o),
                     (false, true) => cx_o.t().dot(sao).dot(&cw_o),
-                    (true, true) => cw_o.t().dot(&sao_h.t()).dot(&cx_o),
+                    (true, true) => cw_o.t().dot(&sao_h.map(|x| x.conj())).dot(&cx_o),
                 }
             } else {
                 match (self.complex_conjugated, other.complex_conjugated) {
