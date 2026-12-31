@@ -38,7 +38,10 @@ use crate::target::rdm::RDM;
 // Overlap
 // =======
 
-/// Computes xᵀ (M ⊗ ⋯ ⊗ M) y, with one metric M for each primed or unprimed particle.
+/// Computes
+/// $`\mathbf{x}^{\mathsf{T}} (\mathbf{S}^{\otimes r} \otimes \mathbf{S}'^{\otimes r}) \mathbf{y}`$,
+/// with one metric $`\mathbf{S}`$ or $`\mathbf{S}'`$ for each primed or unprimed particle,
+/// and $`\mathbf{S}' = \mathbf{S}^*`$ (sesquilinear case) or $`\mathbf{S}`$ (complex-symmetric case).
 ///
 /// The metric is always a two-centre overlap tensor, because the overlap between two $`n`$-RDMs
 /// involves each primed or unprimed coordinate exactly twice.
@@ -57,6 +60,8 @@ where
     let n_rest = y.len() / n;
 
     // Standard layout is required so that the results of `dot` below can be reshaped.
+    // Also, instead of doing S⋅y, we do yᵀ⋅Sᵀ below, hence `metric_t`, so that we can iterate the
+    // contraction for any rank.
     let metric_t = metric.t().as_standard_layout().into_owned();
     let metric_h = if complex_symmetric {
         metric_t.clone()
@@ -95,10 +100,6 @@ where
     /// When one or both of the RDMs have been acted on by an antiunitary operation, the
     /// correct Hermitian or complex-symmetric metric will be chosen in the evalulation of the
     /// overlap.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `self` and `other` have mismatched spin constraints.
     fn overlap(
         &self,
         other: &Self,
@@ -108,6 +109,10 @@ where
         ensure!(
             self.structure_constraint == other.structure_constraint,
             "Inconsistent structure constraints between `self` and `other`."
+        );
+        ensure!(
+            self.complex_symmetric == other.complex_symmetric,
+            "Inconsistent complex-symmetric flags between `self` and `other`."
         );
         ensure!(
             self.baos == other.baos,
@@ -166,53 +171,21 @@ where
             .map(|(s_rdm, o_rdm, m)| {
                 let m = <T as NumCast>::from(m)
                     .ok_or_else(|| format_err!("Unable to convert the block multiplicity {m}."))?;
-                let ov_b = if self.complex_symmetric() {
-                    match (self.complex_conjugated, other.complex_conjugated) {
-                        (false, false) => {
-                            contract_rdm(&sao_h, self.complex_symmetric, s_rdm, o_rdm)
-                        }
-                        (true, false) => contract_rdm(&sao, self.complex_symmetric, s_rdm, o_rdm),
-                        (false, true) => contract_rdm(
-                            &sao.map(|v| v.conj()),
-                            self.complex_symmetric,
-                            s_rdm,
-                            o_rdm,
-                        ),
-                        (true, true) => contract_rdm(
-                            &sao_h.map(|v| v.conj()),
-                            self.complex_symmetric,
-                            s_rdm,
-                            o_rdm,
-                        ),
-                    }
-                } else {
-                    match (self.complex_conjugated, other.complex_conjugated) {
-                        (false, false) => contract_rdm(
-                            &sao,
-                            self.complex_symmetric,
-                            &s_rdm.map(|v| v.conj()),
-                            o_rdm,
-                        ),
-                        (true, false) => contract_rdm(
-                            &sao_h,
-                            self.complex_symmetric,
-                            &s_rdm.map(|v| v.conj()),
-                            o_rdm,
-                        ),
-                        (false, true) => contract_rdm(
-                            &sao_h.map(|v| v.conj()),
-                            self.complex_symmetric,
-                            &s_rdm.map(|v| v.conj()),
-                            o_rdm,
-                        ),
-                        (true, true) => contract_rdm(
-                            &sao.map(|v| v.conj()),
-                            self.complex_symmetric,
-                            &s_rdm.map(|v| v.conj()),
-                            o_rdm,
-                        ),
-                    }
-                }?;
+                let (smat, s_rdm_c) = match (
+                    self.complex_symmetric,
+                    self.complex_conjugated,
+                    other.complex_conjugated,
+                ) {
+                    (true, false, false) => (sao_h, s_rdm),
+                    (true, true, false) => (sao, s_rdm),
+                    (true, false, true) => (&sao.map(|v| v.conj()), s_rdm),
+                    (true, true, true) => (&sao_h.map(|v| v.conj()), s_rdm),
+                    (false, false, false) => (sao, &s_rdm.map(|v| v.conj())),
+                    (false, true, false) => (sao_h, &s_rdm.map(|v| v.conj())),
+                    (false, false, true) => (&sao_h.map(|v| v.conj()), &s_rdm.map(|v| v.conj())),
+                    (false, true, true) => (&sao.map(|v| v.conj()), &s_rdm.map(|v| v.conj())),
+                };
+                let ov_b = contract_rdm(smat, self.complex_symmetric, s_rdm_c, o_rdm)?;
                 Ok::<_, anyhow::Error>(m * ov_b)
             })
             .try_fold(T::zero(), |acc, x| x.map(|x| acc + x))?;

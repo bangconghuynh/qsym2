@@ -598,6 +598,214 @@ fn test_rdm_unrestricted_reordering() {
 }
 
 #[test]
+fn test_rdm_construction_from_slater_determinant() {
+    let emap = ElementMap::new();
+    let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f0 = Atom::from_xyz("F 1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f1 = Atom::from_xyz("F 0.0 1.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f2 = Atom::from_xyz("F -1.0 0.0 0.0", &emap, 1e-7).unwrap();
+    let atm_f3 = Atom::from_xyz("F 0.0 -1.0 0.0", &emap, 1e-7).unwrap();
+
+    let mol_bf4 = Molecule::from_atoms(
+        &[
+            atm_b0.clone(),
+            atm_f0.clone(),
+            atm_f1.clone(),
+            atm_f2.clone(),
+            atm_f3.clone(),
+        ],
+        1e-7,
+    );
+
+    let det_c_arr = |n: usize, offset: usize| {
+        Array2::<Complex<f64>>::from_shape_fn((n, 5), |(i, j)| {
+            Complex::new(
+                ((3 * i * i + 7 * i * j + 2 * j + offset) % 11)
+                    .to_f64()
+                    .unwrap(),
+                ((5 * i + 4 * j * j + i * j + offset) % 13)
+                    .to_f64()
+                    .unwrap(),
+            ) / 13.0
+        })
+    };
+    let occ = array![1.0, 1.0, 1.0, 0.0, 0.0];
+
+    // ------------
+    // Unrestricted
+    // ------------
+    let bss_p = BasisShell::new(0, ShellOrder::Pure(PureOrder::increasingm(0)));
+    let bsp_c = BasisShell::new(1, ShellOrder::Cart(CartOrder::lex(1)));
+
+    let batm_b0 = BasisAtom::new(&atm_b0, &[bss_p.clone(), bsp_c.clone()]);
+    let batm_f0 = BasisAtom::new(&atm_f0, &[bss_p.clone()]);
+    let batm_f1 = BasisAtom::new(&atm_f1, &[bss_p.clone()]);
+    let batm_f2 = BasisAtom::new(&atm_f2, &[bss_p.clone()]);
+    let batm_f3 = BasisAtom::new(&atm_f3, &[bss_p, bsp_c]);
+
+    let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
+    let n1c = bao_bf4.n_funcs();
+    let n2c = 2 * n1c;
+    let a_slice = 0..n1c;
+    let b_slice = n1c..n2c;
+
+    for complex_symmetric in [false, true] {
+        let det_unres_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n1c, 29), det_c_arr(n1c, 37)])
+            .occupations(&[occ.clone(), occ.clone()])
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Unrestricted(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm1_unres_c = det_unres_c.to_rdm1().unwrap();
+        let rdm2_unres_c = det_unres_c.to_rdm2().unwrap();
+
+        let det_gen_c = det_unres_c.to_generalised();
+        let rdm1_gen_c = det_gen_c.to_rdm1().unwrap();
+        let rdm2_gen_c = det_gen_c.to_rdm2().unwrap();
+
+        // 1-RDM, α|α
+        assert_close_l2!(
+            &rdm1_unres_c.rdms()[0],
+            &rdm1_gen_c.rdms()[0].slice(s![a_slice.clone(), a_slice.clone()]),
+            1e-12
+        );
+
+        // 1-RDM, α|β
+        assert_close_l2!(
+            &Array2::zeros((n1c, n1c)),
+            &rdm1_gen_c.rdms()[0].slice(s![a_slice.clone(), b_slice.clone()]),
+            1e-12
+        );
+
+        // 1-RDM, β|α
+        assert_close_l2!(
+            &Array2::zeros((n1c, n1c)),
+            &rdm1_gen_c.rdms()[0].slice(s![b_slice.clone(), a_slice.clone()]),
+            1e-12
+        );
+
+        // 1-RDM, β|β
+        assert_close_l2!(
+            &rdm1_unres_c.rdms()[1],
+            &rdm1_gen_c.rdms()[0].slice(s![b_slice.clone(), b_slice.clone()]),
+            1e-12
+        );
+
+        // 2-RDM, αα|αα
+        assert_close_l2!(
+            &rdm2_unres_c.rdms()[0],
+            &rdm2_gen_c.rdms()[0].slice(s![
+                a_slice.clone(),
+                a_slice.clone(),
+                a_slice.clone(),
+                a_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, αβ|αβ
+        assert_close_l2!(
+            &rdm2_unres_c.rdms()[1],
+            &rdm2_gen_c.rdms()[0].slice(s![
+                a_slice.clone(),
+                b_slice.clone(),
+                a_slice.clone(),
+                b_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, αβ|αβ = βα|βα due to particle swap
+        assert_close_l2!(
+            &rdm2_unres_c.rdms()[1].view().permuted_axes([1, 0, 3, 2]),
+            &rdm2_gen_c.rdms()[0].slice(s![
+                b_slice.clone(),
+                a_slice.clone(),
+                b_slice.clone(),
+                a_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, αβ|βα
+        assert_close_l2!(
+            &rdm2_unres_c.rdms()[2],
+            &rdm2_gen_c.rdms()[0].slice(s![
+                a_slice.clone(),
+                b_slice.clone(),
+                b_slice.clone(),
+                a_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, αβ|βα = βα|αβ due to particle swap
+        assert_close_l2!(
+            &rdm2_unres_c.rdms()[2].view().permuted_axes([1, 0, 3, 2]),
+            &rdm2_gen_c.rdms()[0].slice(s![
+                b_slice.clone(),
+                a_slice.clone(),
+                a_slice.clone(),
+                b_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, ββ|ββ
+        assert_close_l2!(
+            &rdm2_unres_c.rdms()[3],
+            &rdm2_gen_c.rdms()[0].slice(s![
+                b_slice.clone(),
+                b_slice.clone(),
+                b_slice.clone(),
+                b_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, αα|αβ
+        assert_close_l2!(
+            &Array4::zeros((n1c, n1c, n1c, n1c)),
+            &rdm2_gen_c.rdms()[0].slice(s![
+                a_slice.clone(),
+                a_slice.clone(),
+                a_slice.clone(),
+                b_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, αα|ββ
+        assert_close_l2!(
+            &Array4::zeros((n1c, n1c, n1c, n1c)),
+            &rdm2_gen_c.rdms()[0].slice(s![
+                a_slice.clone(),
+                a_slice.clone(),
+                b_slice.clone(),
+                b_slice.clone()
+            ]),
+            1e-12
+        );
+
+        // 2-RDM, αβ|ββ
+        assert_close_l2!(
+            &Array4::zeros((n1c, n1c, n1c, n1c)),
+            &rdm2_gen_c.rdms()[0].slice(s![
+                a_slice.clone(),
+                b_slice.clone(),
+                b_slice.clone(),
+                b_slice.clone()
+            ]),
+            1e-12
+        );
+    }
+}
+
+#[test]
 fn test_rdm_spin_flips() {
     let emap = ElementMap::new();
     let atm_b0 = Atom::from_xyz("B 0.0 0.0 0.0", &emap, 1e-7).unwrap();
@@ -1081,16 +1289,21 @@ fn test_rdm_spin_rotations_generalised_2rdm() {
 
     // Transforms one axis at a time. The first half of the axes are transformed by U, and the second
     // half by U*.
-    let transform_ref = |arr: &Array4<Complex<f64>>, tmat: &Array2<Complex<f64>>| {
-        let tmat_conj = tmat.map(|v| v.conj());
-        let arr = einsum("pi,ijkl->pjkl", &[tmat, arr]).unwrap();
-        let arr = einsum("qj,pjkl->pqkl", &[tmat, &arr]).unwrap();
-        let arr = einsum("rk,pqkl->pqrl", &[&tmat_conj, &arr]).unwrap();
-        einsum("sl,pqrl->pqrs", &[&tmat_conj, &arr])
-            .unwrap()
-            .into_dimensionality::<Ix4>()
-            .unwrap()
-    };
+    let transform_ref =
+        |arr: &Array4<Complex<f64>>, tmat: &Array2<Complex<f64>>, complex_symmetric: bool| {
+            let tmat_conj = if complex_symmetric {
+                tmat.clone()
+            } else {
+                tmat.map(|v| v.conj())
+            };
+            let arr = einsum("pi,ijkl->pjkl", &[tmat, arr]).unwrap();
+            let arr = einsum("qj,pjkl->pqkl", &[tmat, &arr]).unwrap();
+            let arr = einsum("rk,pqkl->pqrl", &[&tmat_conj, &arr]).unwrap();
+            einsum("sl,pqrl->pqrs", &[&tmat_conj, &arr])
+                .unwrap()
+                .into_dimensionality::<Ix4>()
+                .unwrap()
+        };
 
     for increasingm in [false, true] {
         // Full transformation matrix in the order of the spin spaces
@@ -1103,48 +1316,54 @@ fn test_rdm_spin_rotations_generalised_2rdm() {
             kron(&dmat_ordered, &Array2::<Complex<f64>>::eye(n1c))
         };
 
-        // ----
-        // Real
-        // ----
-        let rdm_2_gen_r = RDM::builder()
-            .structure_constraint(SpinConstraint::Generalised(2, increasingm))
-            .baos(vec![&bao_bf4, &bao_bf4])
-            .mol(&mol_bf4)
-            .complex_symmetric(false)
-            .rdms(vec![rdm_2_gen_r_arr.clone()])
-            .threshold(1e-14)
-            .build()
-            .unwrap();
-        for dmat in [&dmat_y, &dmat_y_arb] {
-            let rdm_2_gen_r_rot = rdm_2_gen_r.transform_spin(dmat).unwrap();
-            assert_close_l2!(
-                &rdm_2_gen_r_rot.rdms()[0].map(Complex::from),
-                &transform_ref(&rdm_2_gen_r_arr.map(Complex::from), &full_tmat(dmat)),
-                1e-13
-            );
-        }
-        // Complex rotations are not possible with real RDMs.
-        assert!(rdm_2_gen_r.transform_spin(&dmat_arb).is_err());
+        for complex_symmetric in [false, true] {
+            // ----
+            // Real
+            // ----
+            let rdm_2_gen_r = RDM::builder()
+                .structure_constraint(SpinConstraint::Generalised(2, increasingm))
+                .baos(vec![&bao_bf4, &bao_bf4])
+                .mol(&mol_bf4)
+                .complex_symmetric(complex_symmetric)
+                .rdms(vec![rdm_2_gen_r_arr.clone()])
+                .threshold(1e-14)
+                .build()
+                .unwrap();
+            for dmat in [&dmat_y, &dmat_y_arb] {
+                let rdm_2_gen_r_rot = rdm_2_gen_r.transform_spin(dmat).unwrap();
+                assert_close_l2!(
+                    &rdm_2_gen_r_rot.rdms()[0].map(Complex::from),
+                    &transform_ref(
+                        &rdm_2_gen_r_arr.map(Complex::from),
+                        &full_tmat(dmat),
+                        complex_symmetric
+                    ),
+                    1e-13
+                );
+            }
+            // Complex rotations are not possible with real RDMs.
+            assert!(rdm_2_gen_r.transform_spin(&dmat_arb).is_err());
 
-        // -------
-        // Complex
-        // -------
-        let rdm_2_gen_c = RDM::builder()
-            .structure_constraint(SpinConstraint::Generalised(2, increasingm))
-            .baos(vec![&bao_bf4, &bao_bf4])
-            .mol(&mol_bf4)
-            .complex_symmetric(false)
-            .rdms(vec![rdm_2_gen_c_arr.clone()])
-            .threshold(1e-14)
-            .build()
-            .unwrap();
-        for dmat in [&dmat_y, &dmat_y_arb, &dmat_arb] {
-            let rdm_2_gen_c_rot = rdm_2_gen_c.transform_spin(dmat).unwrap();
-            assert_close_l2!(
-                &rdm_2_gen_c_rot.rdms()[0],
-                &transform_ref(&rdm_2_gen_c_arr, &full_tmat(dmat)),
-                1e-13
-            );
+            // -------
+            // Complex
+            // -------
+            let rdm_2_gen_c = RDM::builder()
+                .structure_constraint(SpinConstraint::Generalised(2, increasingm))
+                .baos(vec![&bao_bf4, &bao_bf4])
+                .mol(&mol_bf4)
+                .complex_symmetric(complex_symmetric)
+                .rdms(vec![rdm_2_gen_c_arr.clone()])
+                .threshold(1e-14)
+                .build()
+                .unwrap();
+            for dmat in [&dmat_y, &dmat_y_arb, &dmat_arb] {
+                let rdm_2_gen_c_rot = rdm_2_gen_c.transform_spin(dmat).unwrap();
+                assert_close_l2!(
+                    &rdm_2_gen_c_rot.rdms()[0],
+                    &transform_ref(&rdm_2_gen_c_arr, &full_tmat(dmat), complex_symmetric),
+                    1e-13
+                );
+            }
         }
     }
 }
@@ -1191,28 +1410,30 @@ fn test_rdm_spatial_transformations() {
 
     let rdm_1_res_r_arr =
         Array2::<f64>::from_shape_fn((n1c, n1c), |(i, j)| ((7 * i + 3 * j) % 5).to_f64().unwrap());
-    let rdm_1_res_r = RDM::builder()
-        .structure_constraint(SpinConstraint::Restricted(2))
-        .baos(vec![&bao_bf4])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![rdm_1_res_r_arr.clone()])
-        .threshold(1e-14)
-        .build()
-        .unwrap();
-    let den = Density::<f64>::builder()
-        .density_matrix(rdm_1_res_r_arr)
-        .bao(&bao_bf4)
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .threshold(1e-14)
-        .build()
-        .unwrap();
+    for complex_symmetric in [false, true] {
+        let rdm_1_res_r = RDM::builder()
+            .structure_constraint(SpinConstraint::Restricted(2))
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .complex_symmetric(complex_symmetric)
+            .rdms(vec![rdm_1_res_r_arr.clone()])
+            .threshold(1e-14)
+            .build()
+            .unwrap();
+        let den = Density::<f64>::builder()
+            .density_matrix(rdm_1_res_r_arr.clone())
+            .bao(&bao_bf4)
+            .mol(&mol_bf4)
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-14)
+            .build()
+            .unwrap();
 
-    for op in group.elements().iter() {
-        let rdm_1_res_r_op = rdm_1_res_r.sym_transform_spatial(op).unwrap();
-        let den_op = den.sym_transform_spatial(op).unwrap();
-        assert_close_l2!(den_op.density_matrix(), &rdm_1_res_r_op.rdms()[0], 1e-14);
+        for op in group.elements().iter() {
+            let rdm_1_res_r_op = rdm_1_res_r.sym_transform_spatial(op).unwrap();
+            let den_op = den.sym_transform_spatial(op).unwrap();
+            assert_close_l2!(den_op.density_matrix(), &rdm_1_res_r_op.rdms()[0], 1e-14);
+        }
     }
 }
 
@@ -1274,45 +1495,27 @@ fn test_rdm_soc_transformations_with_time_reversal_generalised() {
             .unwrap();
         arr / max
     };
-    let occ = array![1.0, 1.0, 1.0, 1.0, 1.0];
-    let det_gen_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
-        .coefficients(&[det_gen_c_arr(1)])
-        .occupations(&[occ])
-        .baos(vec![&bao_bf4, &bao_bf4])
-        .mol(&mol_bf4)
-        .structure_constraint(SpinConstraint::Generalised(2, false))
-        .complex_symmetric(false)
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    let rdm_1_gen_c = RDM::builder()
-        .structure_constraint(SpinConstraint::Generalised(2, false))
-        .baos(vec![&bao_bf4, &bao_bf4])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![
-            det_gen_c.coefficients()[0].dot(&det_gen_c.coefficients()[0].map(Complex::conj).t()),
-        ])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
+    let occ = array![1.0, 1.0, 1.0, 1.0, 0.0];
 
-    for op in group.elements().iter() {
-        let rdm_1_gen_c_op = rdm_1_gen_c.sym_transform_spin_spatial(op).unwrap();
-        let det_gen_c_op = det_gen_c.sym_transform_spin_spatial(op).unwrap();
-        let rdm_1_gen_c_op_ref = RDM::builder()
-            .structure_constraint(SpinConstraint::Generalised(2, false))
+    for complex_symmetric in [false, true] {
+        let det_gen_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_gen_c_arr(1)])
+            .occupations(&[occ.clone()])
             .baos(vec![&bao_bf4, &bao_bf4])
             .mol(&mol_bf4)
-            .complex_symmetric(false)
-            .rdms(vec![
-                det_gen_c_op.coefficients()[0]
-                    .dot(&det_gen_c_op.coefficients()[0].map(Complex::conj).t()),
-            ])
+            .structure_constraint(SpinConstraint::Generalised(2, false))
+            .complex_symmetric(complex_symmetric)
             .threshold(1e-12)
             .build()
             .unwrap();
-        assert_eq!(rdm_1_gen_c_op, rdm_1_gen_c_op_ref);
+        let rdm_1_gen_c = det_gen_c.to_rdm1().unwrap();
+
+        for op in group.elements().iter() {
+            let rdm_1_gen_c_op = rdm_1_gen_c.sym_transform_spin_spatial(op).unwrap();
+            let det_gen_c_op = det_gen_c.sym_transform_spin_spatial(op).unwrap();
+            let rdm_1_gen_c_op_ref = det_gen_c_op.to_rdm1().unwrap();
+            assert_eq!(rdm_1_gen_c_op, rdm_1_gen_c_op_ref);
+        }
     }
 }
 
@@ -1412,45 +1615,26 @@ fn test_rdm_soc_transformations_with_time_reversal_jadapted() {
             .unwrap();
         arr / max
     };
-    let occ = array![1.0, 1.0, 1.0, 1.0, 1.0];
-    let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
-        .coefficients(&[det_soc_c_arr(1)])
-        .occupations(&[occ])
-        .baos(vec![&bao_bf4_soc])
-        .mol(&mol_bf4)
-        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
-        .complex_symmetric(false)
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    let rdm_1_soc_c = RDM::builder()
-        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
-        .baos(vec![&bao_bf4_soc])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![
-            det_soc_c.coefficients()[0].dot(&det_soc_c.coefficients()[0].map(Complex::conj).t()),
-        ])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-
-    for op in group.elements().iter() {
-        let rdm_1_soc_c_op = rdm_1_soc_c.sym_transform_spin_spatial(op).unwrap();
-        let det_soc_c_op = det_soc_c.sym_transform_spin_spatial(op).unwrap();
-        let rdm_1_soc_c_op_ref = RDM::builder()
-            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+    let occ = array![1.0, 1.0, 1.0, 0.0, 1.0];
+    for complex_symmetric in [false, true] {
+        let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+            .coefficients(&[det_soc_c_arr(1)])
+            .occupations(&[occ.clone()])
             .baos(vec![&bao_bf4_soc])
             .mol(&mol_bf4)
-            .complex_symmetric(false)
-            .rdms(vec![
-                det_soc_c_op.coefficients()[0]
-                    .dot(&det_soc_c_op.coefficients()[0].map(Complex::conj).t()),
-            ])
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .complex_symmetric(complex_symmetric)
             .threshold(1e-12)
             .build()
             .unwrap();
-        assert_eq!(rdm_1_soc_c_op, rdm_1_soc_c_op_ref);
+        let rdm_1_soc_c = det_soc_c.to_rdm1().unwrap();
+
+        for op in group.elements().iter() {
+            let rdm_1_soc_c_op = rdm_1_soc_c.sym_transform_spin_spatial(op).unwrap();
+            let det_soc_c_op = det_soc_c.sym_transform_spin_spatial(op).unwrap();
+            let rdm_1_soc_c_op_ref = det_soc_c_op.to_rdm1().unwrap();
+            assert_eq!(rdm_1_soc_c_op, rdm_1_soc_c_op_ref);
+        }
     }
 }
 
@@ -1503,44 +1687,26 @@ fn test_rdm_time_reversal() {
             .unwrap();
         arr / max
     };
-    let occ = array![1.0, 1.0, 1.0, 1.0, 1.0];
-    let det_gen_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
-        .coefficients(&[det_gen_c_arr(1)])
-        .occupations(&[occ])
-        .baos(vec![&bao_bf4, &bao_bf4])
-        .mol(&mol_bf4)
-        .structure_constraint(SpinConstraint::Generalised(2, false))
-        .complex_symmetric(false)
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    let rdm_1_gen_c = RDM::builder()
-        .structure_constraint(SpinConstraint::Generalised(2, false))
-        .baos(vec![&bao_bf4, &bao_bf4])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![
-            det_gen_c.coefficients()[0].dot(&det_gen_c.coefficients()[0].map(Complex::conj).t()),
-        ])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
+    let occ = array![1.0, 0.0, 1.0, 0.0, 1.0];
+    for complex_symmetric in [false, true] {
+        let det_gen_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_gen_c_arr(1)])
+            .occupations(&[occ.clone()])
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Generalised(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm_1_gen_c = det_gen_c.to_rdm1().unwrap();
 
-    let rdm_1_gen_c_timerev = rdm_1_gen_c.transform_timerev().unwrap();
+        let rdm_1_gen_c_timerev = rdm_1_gen_c.transform_timerev().unwrap();
 
-    let det_gen_c_timerev = det_gen_c.transform_timerev().unwrap();
-    let rdm_1_gen_c_timerev_ref = RDM::builder()
-        .structure_constraint(SpinConstraint::Generalised(2, false))
-        .baos(vec![&bao_bf4, &bao_bf4])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![det_gen_c_timerev.coefficients()[0].dot(
-            &det_gen_c_timerev.coefficients()[0].map(Complex::conj).t(),
-        )])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    assert_eq!(rdm_1_gen_c_timerev, rdm_1_gen_c_timerev_ref);
+        let det_gen_c_timerev = det_gen_c.transform_timerev().unwrap();
+        let rdm_1_gen_c_timerev_ref = det_gen_c_timerev.to_rdm1().unwrap();
+        assert_eq!(rdm_1_gen_c_timerev, rdm_1_gen_c_timerev_ref);
+    }
 
     // -------------------
     // Spin--orbit-coupled
@@ -1610,44 +1776,26 @@ fn test_rdm_time_reversal() {
             .unwrap();
         arr / max
     };
-    let occ = array![1.0, 1.0, 1.0, 1.0, 1.0];
-    let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
-        .coefficients(&[det_soc_c_arr(1)])
-        .occupations(&[occ])
-        .baos(vec![&bao_bf4_soc])
-        .mol(&mol_bf4)
-        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
-        .complex_symmetric(false)
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    let rdm_1_soc_c = RDM::builder()
-        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
-        .baos(vec![&bao_bf4_soc])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![
-            det_soc_c.coefficients()[0].dot(&det_soc_c.coefficients()[0].map(Complex::conj).t()),
-        ])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
+    let occ = array![1.0, 1.0, 1.0, 0.0, 0.0];
+    for complex_symmetric in [false, true] {
+        let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+            .coefficients(&[det_soc_c_arr(1)])
+            .occupations(&[occ.clone()])
+            .baos(vec![&bao_bf4_soc])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm_1_soc_c = det_soc_c.to_rdm1().unwrap();
 
-    let rdm_1_soc_c_timerev = rdm_1_soc_c.transform_timerev().unwrap();
+        let rdm_1_soc_c_timerev = rdm_1_soc_c.transform_timerev().unwrap();
 
-    let det_soc_c_timerev = det_soc_c.transform_timerev().unwrap();
-    let rdm_1_soc_c_timerev_ref = RDM::builder()
-        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
-        .baos(vec![&bao_bf4_soc])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![det_soc_c_timerev.coefficients()[0].dot(
-            &det_soc_c_timerev.coefficients()[0].map(Complex::conj).t(),
-        )])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    assert_eq!(rdm_1_soc_c_timerev, rdm_1_soc_c_timerev_ref);
+        let det_soc_c_timerev = det_soc_c.transform_timerev().unwrap();
+        let rdm_1_soc_c_timerev_ref = det_soc_c_timerev.to_rdm1().unwrap();
+        assert_eq!(rdm_1_soc_c_timerev, rdm_1_soc_c_timerev_ref);
+    }
 }
 
 #[test]
@@ -1697,60 +1845,62 @@ fn test_rdm_time_reversal_unrestricted() {
         vec![(1, -1), (1, 1)],  // β|α
         vec![(1, -1), (1, -1)], // β|β
     ];
-    let rdm_1_unres_c = RDM::builder()
-        .structure_constraint(SpinConstraint::Unrestricted(2, true))
-        .baos(vec![&bao_bf4])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![
-            rdm_1_c_arr(1),
-            rdm_1_c_arr(2),
-            rdm_1_c_arr(3),
-            rdm_1_c_arr(4),
-        ])
-        .unrestricted_spin_patterns(Some(spin_patterns_1.clone()))
-        .threshold(1e-14)
-        .build()
-        .unwrap();
-    let rdm_1_unres_c_timerev = rdm_1_unres_c.transform_timerev().unwrap();
+    for complex_symmetric in [false, true] {
+        let rdm_1_unres_c = RDM::builder()
+            .structure_constraint(SpinConstraint::Unrestricted(2, true))
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .complex_symmetric(complex_symmetric)
+            .rdms(vec![
+                rdm_1_c_arr(1),
+                rdm_1_c_arr(2),
+                rdm_1_c_arr(3),
+                rdm_1_c_arr(4),
+            ])
+            .unrestricted_spin_patterns(Some(spin_patterns_1.clone()))
+            .threshold(1e-14)
+            .build()
+            .unwrap();
+        let rdm_1_unres_c_timerev = rdm_1_unres_c.transform_timerev().unwrap();
 
-    assert_eq!(
-        rdm_1_unres_c_timerev.unrestricted_spin_patterns(),
-        Some(&spin_patterns_1)
-    );
-    // α|α <- (β|β)*
-    assert_close_l2!(
-        &rdm_1_unres_c_timerev.rdms()[0],
-        &rdm_1_c_arr(4).map(Complex::conj),
-        1e-14
-    );
-    // α|β <- -(β|α)*
-    assert_close_l2!(
-        &rdm_1_unres_c_timerev.rdms()[1],
-        &-rdm_1_c_arr(3).map(Complex::conj),
-        1e-14
-    );
-    // β|α <- -(α|β)*
-    assert_close_l2!(
-        &rdm_1_unres_c_timerev.rdms()[2],
-        &-rdm_1_c_arr(2).map(Complex::conj),
-        1e-14
-    );
-    // β|β <- (α|α)*
-    assert_close_l2!(
-        &rdm_1_unres_c_timerev.rdms()[3],
-        &rdm_1_c_arr(1).map(Complex::conj),
-        1e-14
-    );
+        assert_eq!(
+            rdm_1_unres_c_timerev.unrestricted_spin_patterns(),
+            Some(&spin_patterns_1)
+        );
+        // α|α <- (β|β)*
+        assert_close_l2!(
+            &rdm_1_unres_c_timerev.rdms()[0],
+            &rdm_1_c_arr(4).map(Complex::conj),
+            1e-14
+        );
+        // α|β <- -(β|α)*
+        assert_close_l2!(
+            &rdm_1_unres_c_timerev.rdms()[1],
+            &-rdm_1_c_arr(3).map(Complex::conj),
+            1e-14
+        );
+        // β|α <- -(α|β)*
+        assert_close_l2!(
+            &rdm_1_unres_c_timerev.rdms()[2],
+            &-rdm_1_c_arr(2).map(Complex::conj),
+            1e-14
+        );
+        // β|β <- (α|α)*
+        assert_close_l2!(
+            &rdm_1_unres_c_timerev.rdms()[3],
+            &rdm_1_c_arr(1).map(Complex::conj),
+            1e-14
+        );
 
-    // RDMs have even ranks, so time reversal applied twice gives back the original RDM.
-    let rdm_1_unres_c_timerev2 = rdm_1_unres_c_timerev.transform_timerev().unwrap();
-    assert_eq!(rdm_1_unres_c_timerev2, rdm_1_unres_c);
+        // RDMs have even ranks, so time reversal applied twice gives back the original RDM.
+        let rdm_1_unres_c_timerev2 = rdm_1_unres_c_timerev.transform_timerev().unwrap();
+        assert_eq!(rdm_1_unres_c_timerev2, rdm_1_unres_c);
 
-    // The equality above does not take into account `complex_conjugated`.
-    assert!(!rdm_1_unres_c.complex_conjugated());
-    assert!(rdm_1_unres_c_timerev.complex_conjugated());
-    assert!(!rdm_1_unres_c_timerev2.complex_conjugated());
+        // The equality above does not take into account `complex_conjugated`.
+        assert!(!rdm_1_unres_c.complex_conjugated());
+        assert!(rdm_1_unres_c_timerev.complex_conjugated());
+        assert!(!rdm_1_unres_c_timerev2.complex_conjugated());
+    }
 
     // ------
     // 2-RDMs
@@ -1771,76 +1921,78 @@ fn test_rdm_time_reversal_unrestricted() {
         vec![(1, -1), (1, -1), (1, 1), (1, -1)],  // ββ|αβ
         vec![(1, -1), (1, -1), (1, -1), (1, -1)], // ββ|ββ
     ];
-    let rdm_2_unres_c = RDM::builder()
-        .structure_constraint(SpinConstraint::Unrestricted(2, true))
-        .baos(vec![&bao_bf4])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![
-            rdm_2_c_arr(1),
-            rdm_2_c_arr(2),
-            rdm_2_c_arr(3),
-            rdm_2_c_arr(4),
-            rdm_2_c_arr(5),
-            rdm_2_c_arr(6),
-        ])
-        .unrestricted_spin_patterns(Some(spin_patterns_2.clone()))
-        .threshold(1e-14)
-        .build()
-        .unwrap();
-    let rdm_2_unres_c_timerev = rdm_2_unres_c.transform_timerev().unwrap();
+    for complex_symmetric in [false, true] {
+        let rdm_2_unres_c = RDM::builder()
+            .structure_constraint(SpinConstraint::Unrestricted(2, true))
+            .baos(vec![&bao_bf4])
+            .mol(&mol_bf4)
+            .complex_symmetric(complex_symmetric)
+            .rdms(vec![
+                rdm_2_c_arr(1),
+                rdm_2_c_arr(2),
+                rdm_2_c_arr(3),
+                rdm_2_c_arr(4),
+                rdm_2_c_arr(5),
+                rdm_2_c_arr(6),
+            ])
+            .unrestricted_spin_patterns(Some(spin_patterns_2.clone()))
+            .threshold(1e-14)
+            .build()
+            .unwrap();
+        let rdm_2_unres_c_timerev = rdm_2_unres_c.transform_timerev().unwrap();
 
-    assert_eq!(
-        rdm_2_unres_c_timerev.unrestricted_spin_patterns(),
-        Some(&spin_patterns_2)
-    );
-    // αα|αα <- (ββ|ββ)*
-    assert_close_l2!(
-        &rdm_2_unres_c_timerev.rdms()[0],
-        &rdm_2_c_arr(6).map(Complex::conj),
-        1e-14
-    );
-    // αα|αβ <- -(ββ|βα)*, which is ββ|αβ with the two particles exchanged
-    assert_close_l2!(
-        &rdm_2_unres_c_timerev.rdms()[1],
-        &-rdm_2_c_arr(5)
-            .permuted_axes([1, 0, 3, 2])
-            .map(Complex::conj),
-        1e-14
-    );
-    // αβ|αβ <- (βα|βα)*, which is αβ|αβ with the two particles exchanged
-    assert_close_l2!(
-        &rdm_2_unres_c_timerev.rdms()[2],
-        &rdm_2_c_arr(3)
-            .permuted_axes([1, 0, 3, 2])
-            .map(Complex::conj),
-        1e-14
-    );
-    // αβ|βα <- (βα|αβ)*, which is αβ|βα with the two particles exchanged
-    assert_close_l2!(
-        &rdm_2_unres_c_timerev.rdms()[3],
-        &rdm_2_c_arr(4)
-            .permuted_axes([1, 0, 3, 2])
-            .map(Complex::conj),
-        1e-14
-    );
-    // ββ|αβ <- -(αα|βα)*, which is αα|αβ with the two particles exchanged
-    assert_close_l2!(
-        &rdm_2_unres_c_timerev.rdms()[4],
-        &-rdm_2_c_arr(2)
-            .permuted_axes([1, 0, 3, 2])
-            .map(Complex::conj),
-        1e-14
-    );
-    // ββ|ββ <- (αα|αα)*
-    assert_close_l2!(
-        &rdm_2_unres_c_timerev.rdms()[5],
-        &rdm_2_c_arr(1).map(Complex::conj),
-        1e-14
-    );
+        assert_eq!(
+            rdm_2_unres_c_timerev.unrestricted_spin_patterns(),
+            Some(&spin_patterns_2)
+        );
+        // αα|αα <- (ββ|ββ)*
+        assert_close_l2!(
+            &rdm_2_unres_c_timerev.rdms()[0],
+            &rdm_2_c_arr(6).map(Complex::conj),
+            1e-14
+        );
+        // αα|αβ <- -(ββ|βα)*, which is ββ|αβ with the two particles exchanged
+        assert_close_l2!(
+            &rdm_2_unres_c_timerev.rdms()[1],
+            &-rdm_2_c_arr(5)
+                .permuted_axes([1, 0, 3, 2])
+                .map(Complex::conj),
+            1e-14
+        );
+        // αβ|αβ <- (βα|βα)*, which is αβ|αβ with the two particles exchanged
+        assert_close_l2!(
+            &rdm_2_unres_c_timerev.rdms()[2],
+            &rdm_2_c_arr(3)
+                .permuted_axes([1, 0, 3, 2])
+                .map(Complex::conj),
+            1e-14
+        );
+        // αβ|βα <- (βα|αβ)*, which is αβ|βα with the two particles exchanged
+        assert_close_l2!(
+            &rdm_2_unres_c_timerev.rdms()[3],
+            &rdm_2_c_arr(4)
+                .permuted_axes([1, 0, 3, 2])
+                .map(Complex::conj),
+            1e-14
+        );
+        // ββ|αβ <- -(αα|βα)*, which is αα|αβ with the two particles exchanged
+        assert_close_l2!(
+            &rdm_2_unres_c_timerev.rdms()[4],
+            &-rdm_2_c_arr(2)
+                .permuted_axes([1, 0, 3, 2])
+                .map(Complex::conj),
+            1e-14
+        );
+        // ββ|ββ <- (αα|αα)*
+        assert_close_l2!(
+            &rdm_2_unres_c_timerev.rdms()[5],
+            &rdm_2_c_arr(1).map(Complex::conj),
+            1e-14
+        );
 
-    let rdm_2_unres_c_timerev2 = rdm_2_unres_c_timerev.transform_timerev().unwrap();
-    assert_eq!(rdm_2_unres_c_timerev2, rdm_2_unres_c);
+        let rdm_2_unres_c_timerev2 = rdm_2_unres_c_timerev.transform_timerev().unwrap();
+        assert_eq!(rdm_2_unres_c_timerev2, rdm_2_unres_c);
+    }
 
     // ----------
     // Restricted
@@ -1906,15 +2058,6 @@ fn test_rdm_transformations_2rdm() {
     };
     let occ = array![1.0, 1.0, 1.0];
 
-    // Γ[p, q, r, s] = γ[p, r] γ[q, s] - γ[p, s] γ[q, r], where γ[p, r] = Σ_i C[p, i] C*[r, i]
-    let rdm_2_from_coeffs = |c: &Array2<Complex<f64>>| {
-        let n = c.nrows();
-        let rdm_1 = c.dot(&c.map(Complex::conj).t());
-        Array4::<Complex<f64>>::from_shape_fn((n, n, n, n), |(p, q, r, s)| {
-            rdm_1[[p, r]] * rdm_1[[q, s]] - rdm_1[[p, s]] * rdm_1[[q, r]]
-        })
-    };
-
     // -----------
     // Generalised
     // -----------
@@ -1930,53 +2073,38 @@ fn test_rdm_transformations_2rdm() {
     let bao_bf4 = BasisAngularOrder::new(&[batm_b0, batm_f0, batm_f1, batm_f2, batm_f3]);
     let n2c = 2 * bao_bf4.n_funcs();
 
-    let det_gen_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
-        .coefficients(&[det_c_arr(n2c)])
-        .occupations(&[occ.clone()])
-        .baos(vec![&bao_bf4, &bao_bf4])
-        .mol(&mol_bf4)
-        .structure_constraint(SpinConstraint::Generalised(2, false))
-        .complex_symmetric(false)
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    let rdm_2_gen_c = RDM::builder()
-        .structure_constraint(SpinConstraint::Generalised(2, false))
-        .baos(vec![&bao_bf4, &bao_bf4])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![rdm_2_from_coeffs(&det_gen_c.coefficients()[0])])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
+    for complex_symmetric in [false, true] {
+        let det_gen_c = SlaterDeterminant::<Complex<f64>, SpinConstraint>::builder()
+            .coefficients(&[det_c_arr(n2c)])
+            .occupations(&[occ.clone()])
+            .baos(vec![&bao_bf4, &bao_bf4])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinConstraint::Generalised(2, false))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm_2_gen_c = det_gen_c.to_rdm2().unwrap();
 
-    for op in ops.iter() {
-        // Spatial
-        let rdm_2_gen_c_op = rdm_2_gen_c.sym_transform_spatial(op).unwrap();
-        let det_gen_c_op = det_gen_c.sym_transform_spatial(op).unwrap();
-        assert_close_l2!(
-            &rdm_2_gen_c_op.rdms()[0],
-            &rdm_2_from_coeffs(&det_gen_c_op.coefficients()[0]),
-            1e-12
-        );
+        for op in ops.iter() {
+            // Spatial
+            let rdm_2_gen_c_op = rdm_2_gen_c.sym_transform_spatial(op).unwrap();
+            let det_gen_c_op = det_gen_c.sym_transform_spatial(op).unwrap();
+            let rdm_2_gen_c_op_ref = det_gen_c_op.to_rdm2().unwrap();
+            assert_eq!(rdm_2_gen_c_op, rdm_2_gen_c_op_ref);
 
-        // Spin-spatial
-        let rdm_2_gen_c_op = rdm_2_gen_c.sym_transform_spin_spatial(op).unwrap();
-        let det_gen_c_op = det_gen_c.sym_transform_spin_spatial(op).unwrap();
-        assert_close_l2!(
-            &rdm_2_gen_c_op.rdms()[0],
-            &rdm_2_from_coeffs(&det_gen_c_op.coefficients()[0]),
-            1e-12
-        );
+            // Spin-spatial
+            let rdm_2_gen_c_op = rdm_2_gen_c.sym_transform_spin_spatial(op).unwrap();
+            let det_gen_c_op = det_gen_c.sym_transform_spin_spatial(op).unwrap();
+            let rdm_2_gen_c_op_ref = det_gen_c_op.to_rdm2().unwrap();
+            assert_eq!(rdm_2_gen_c_op, rdm_2_gen_c_op_ref);
+        }
+
+        let rdm_2_gen_c_timerev = rdm_2_gen_c.transform_timerev().unwrap();
+        let det_gen_c_timerev = det_gen_c.transform_timerev().unwrap();
+        let rdm_2_gen_c_timerev_ref = det_gen_c_timerev.to_rdm2().unwrap();
+        assert_eq!(rdm_2_gen_c_timerev, rdm_2_gen_c_timerev_ref);
     }
-
-    let rdm_2_gen_c_timerev = rdm_2_gen_c.transform_timerev().unwrap();
-    let det_gen_c_timerev = det_gen_c.transform_timerev().unwrap();
-    assert_close_l2!(
-        &rdm_2_gen_c_timerev.rdms()[0],
-        &rdm_2_from_coeffs(&det_gen_c_timerev.coefficients()[0]),
-        1e-12
-    );
 
     // -------------------
     // Spin--orbit-coupled
@@ -2021,42 +2149,30 @@ fn test_rdm_transformations_2rdm() {
     ]);
     let n2c = bao_bf4_soc.n_funcs();
 
-    let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
-        .coefficients(&[det_c_arr(n2c)])
-        .occupations(&[occ])
-        .baos(vec![&bao_bf4_soc])
-        .mol(&mol_bf4)
-        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
-        .complex_symmetric(false)
-        .threshold(1e-12)
-        .build()
-        .unwrap();
-    let rdm_2_soc_c = RDM::builder()
-        .structure_constraint(SpinOrbitCoupled::JAdapted(1))
-        .baos(vec![&bao_bf4_soc])
-        .mol(&mol_bf4)
-        .complex_symmetric(false)
-        .rdms(vec![rdm_2_from_coeffs(&det_soc_c.coefficients()[0])])
-        .threshold(1e-12)
-        .build()
-        .unwrap();
+    for complex_symmetric in [false, true] {
+        let det_soc_c = SlaterDeterminant::<Complex<f64>, SpinOrbitCoupled>::builder()
+            .coefficients(&[det_c_arr(n2c)])
+            .occupations(&[occ.clone()])
+            .baos(vec![&bao_bf4_soc])
+            .mol(&mol_bf4)
+            .structure_constraint(SpinOrbitCoupled::JAdapted(1))
+            .complex_symmetric(complex_symmetric)
+            .threshold(1e-12)
+            .build()
+            .unwrap();
+        let rdm_2_soc_c = det_soc_c.to_rdm2().unwrap();
 
-    for op in ops.iter() {
-        let rdm_2_soc_c_op = rdm_2_soc_c.sym_transform_spin_spatial(op).unwrap();
-        let det_soc_c_op = det_soc_c.sym_transform_spin_spatial(op).unwrap();
-        assert_close_l2!(
-            &rdm_2_soc_c_op.rdms()[0],
-            &rdm_2_from_coeffs(&det_soc_c_op.coefficients()[0]),
-            1e-12
-        );
+        for op in ops.iter() {
+            let rdm_2_soc_c_op = rdm_2_soc_c.sym_transform_spin_spatial(op).unwrap();
+            let det_soc_c_op = det_soc_c.sym_transform_spin_spatial(op).unwrap();
+            let rdm_2_soc_c_op_ref = det_soc_c_op.to_rdm2().unwrap();
+            assert_eq!(rdm_2_soc_c_op, rdm_2_soc_c_op_ref);
+        }
+
+        let rdm_2_soc_c_timerev = rdm_2_soc_c.transform_timerev().unwrap();
+        let det_soc_c_timerev = det_soc_c.transform_timerev().unwrap();
+        let rdm_2_soc_c_timerev_ref = det_soc_c_timerev.to_rdm2().unwrap();
+        assert!(rdm_2_soc_c_timerev.complex_conjugated());
+        assert_eq!(rdm_2_soc_c_timerev, rdm_2_soc_c_timerev_ref);
     }
-
-    let rdm_2_soc_c_timerev = rdm_2_soc_c.transform_timerev().unwrap();
-    let det_soc_c_timerev = det_soc_c.transform_timerev().unwrap();
-    assert!(rdm_2_soc_c_timerev.complex_conjugated());
-    assert_close_l2!(
-        &rdm_2_soc_c_timerev.rdms()[0],
-        &rdm_2_from_coeffs(&det_soc_c_timerev.coefficients()[0]),
-        1e-12
-    );
 }

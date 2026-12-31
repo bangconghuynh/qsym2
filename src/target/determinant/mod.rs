@@ -404,10 +404,15 @@ where
     /// Augments the encoding of coefficients in this Slater determinant to that in the
     /// corresponding generalised spin constraint.
     ///
+    /// If this Slater determinant has restricted spin constraint, the resulting Slater determinant
+    /// will be in decreasing-$`m`$ order. If this Slater determinant has unrestricted spin
+    /// constraint instead, then the resulting Slater determinant will follow the order of this
+    /// Slater determinant.
+    ///
     /// # Returns
     ///
     /// The equivalent Slater determinant with the coefficients encoded in the generalised spin
-    /// constraint.
+    /// constraint in decreasing-$`m`$ order.
     pub fn to_generalised(&self) -> Self {
         match self.structure_constraint {
             SpinConstraint::Restricted(n) => {
