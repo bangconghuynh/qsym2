@@ -79,6 +79,14 @@ where
 
         let sao = metric.ok_or_else(|| format_err!("No atomic-orbital metric found."))?;
         let sao_h = metric_h.unwrap_or(sao);
+        let nbas = self.baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
+        ensure!(
+            sao.shape() == [nbas, nbas] && sao_h.shape() == [nbas, nbas],
+            "Unexpected shapes of the atomic-orbital overlap matrices: {nbas}×{nbas} expected, but {} and {} found.",
+            sao.shape().iter().join("×"),
+            sao_h.shape().iter().join("×"),
+        );
+
         let ov = if self.component_index != other.component_index {
             T::zero()
         } else if self.complex_symmetric() {
@@ -89,7 +97,7 @@ where
                 (true, true) => self
                     .coefficients
                     .t()
-                    .dot(&sao_h.t())
+                    .dot(&sao_h.map(|x| x.conj()))
                     .dot(&other.coefficients),
             }
         } else {
@@ -560,7 +568,7 @@ where
         eigenvalue_comparison_mode,
         integrality_threshold,
         linear_independence_threshold,
-        orbit_overlap_symmetry_threshold
+        orbit_overlap_symmetry_threshold,
     );
 
     let mut det_smat = Array2::<T>::zeros((order, order));
@@ -578,6 +586,13 @@ where
 
     let sao = metric;
     let sao_h = metric_h.unwrap_or(sao);
+    let nbas = det.baos().iter().map(|bao| bao.n_funcs()).sum::<usize>();
+    ensure!(
+        sao.shape() == [nbas, nbas] && sao_h.shape() == [nbas, nbas],
+        "Unexpected shapes of the atomic-orbital overlap matrices: {nbas}×{nbas} expected, but {} and {} found.",
+        sao.shape().iter().join("×"),
+        sao_h.shape().iter().join("×"),
+    );
 
     if let (Some(ctb), true) = (group.cayley_table(), use_cayley_table) {
         log::debug!(
@@ -611,19 +626,18 @@ where
                     match (det_w.complex_conjugated(), det_0.complex_conjugated()) {
                         (false, false) => cw.t().dot(sao_h).dot(c0),
                         (true, false) => cw.t().dot(sao).dot(c0),
-                        (false, true) => c0.t().dot(sao).dot(cw),
-                        (true, true) => cw.t().dot(&sao_h.t()).dot(c0),
+                        (false, true) => cw.t().dot(&sao.mapv(|x| x.conj())).dot(c0),
+                        (true, true) => cw.t().dot(&sao_h.mapv(|x| x.conj())).dot(c0),
                     }
                 } else {
                     match (det_w.complex_conjugated(), det_0.complex_conjugated()) {
                         (false, false) => cw.t().mapv(|x| x.conj()).dot(sao).dot(c0),
                         (true, false) => cw.t().mapv(|x| x.conj()).dot(sao_h).dot(c0),
-                        (false, true) => c0
+                        (false, true) => cw
                             .t()
                             .mapv(|x| x.conj())
-                            .dot(sao_h)
-                            .dot(cw)
-                            .mapv(|x| x.conj()),
+                            .dot(&sao_h.mapv(|x| x.conj()))
+                            .dot(c0),
                         (true, true) => cw.t().mapv(|x| x.conj()).dot(&sao.t()).dot(c0),
                     }
                 };
@@ -707,28 +721,22 @@ where
                 let nonzero_occ_w = occw.iter().positions(|&occ| occ > thresh).collect_vec();
                 let nonzero_occ_x = occx.iter().positions(|&occ| occ > thresh).collect_vec();
 
-                // let all_mo_wx_ov_mat = if det.complex_symmetric() {
-                //     cw.t().dot(metric).dot(cx)
-                // } else {
-                //     cw.t().mapv(|x| x.conj()).dot(metric).dot(cx)
-                // };
                 let all_mo_wx_ov_mat = if det.complex_symmetric() {
                     match (det_w.complex_conjugated(), det_x.complex_conjugated()) {
                         (false, false) => cw.t().dot(sao_h).dot(cx),
                         (true, false) => cw.t().dot(sao).dot(cx),
-                        (false, true) => cx.t().dot(sao).dot(cw),
-                        (true, true) => cw.t().dot(&sao_h.t()).dot(cx),
+                        (false, true) => cw.t().dot(&sao.mapv(|x| x.conj())).dot(cx),
+                        (true, true) => cw.t().dot(&sao_h.mapv(|x| x.conj())).dot(cx),
                     }
                 } else {
                     match (det_w.complex_conjugated(), det_x.complex_conjugated()) {
                         (false, false) => cw.t().mapv(|x| x.conj()).dot(sao).dot(cx),
                         (true, false) => cw.t().mapv(|x| x.conj()).dot(sao_h).dot(cx),
-                        (false, true) => cx
+                        (false, true) => cw
                             .t()
                             .mapv(|x| x.conj())
-                            .dot(sao_h)
-                            .dot(cw)
-                            .mapv(|x| x.conj()),
+                            .dot(&sao_h.mapv(|x| x.conj()))
+                            .dot(cx),
                         (true, true) => cw.t().mapv(|x| x.conj()).dot(&sao.t()).dot(cx),
                     }
                 };

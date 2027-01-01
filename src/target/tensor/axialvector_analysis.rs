@@ -3,7 +3,7 @@
 use std::fmt;
 use std::ops::Mul;
 
-use anyhow::{self, Context, format_err};
+use anyhow::{self, Context, ensure, format_err};
 use approx;
 use derive_builder::Builder;
 use itertools::Itertools;
@@ -58,6 +58,11 @@ where
         let s_components = Array1::from_iter(self.components.iter().cloned());
         let o_components = Array1::from_iter(other.components.iter().cloned());
         let ov = if let Some(s) = metric {
+            ensure!(
+                s.shape() == [3, 3],
+                "Unexpected shape of the metric: 3×3 expected, but {} found.",
+                s.shape().iter().join("×"),
+            );
             s_components
                 .t()
                 .mapv(|x| x.conj())

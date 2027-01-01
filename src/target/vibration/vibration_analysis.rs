@@ -51,9 +51,9 @@ where
     /// Typically, `metric` is `None`, which means that the local orthogonal Cartesian coordinates
     /// are non-overlapping.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if `self` and `other` have mismatched coefficient array lengths.
+    /// Returns an error if `self` and `other` have mismatched coefficient array lengths.
     fn overlap(
         &self,
         other: &Self,
@@ -66,6 +66,12 @@ where
         );
 
         let ov = if let Some(s) = metric {
+            let n = self.coefficients.len();
+            ensure!(
+                s.shape() == [n, n],
+                "Unexpected shape of the metric: {n}×{n} expected, but {} found.",
+                s.shape().iter().join("×"),
+            );
             self.coefficients
                 .t()
                 .mapv(|x| x.conj())

@@ -94,6 +94,18 @@ where
             "Inconsistent `complex_symmetric` between `self` and `other`."
         );
 
+        let sao = metric.ok_or_else(|| {
+            format_err!("No atomic-orbital overlap matrix found for determinant overlap calculation.")
+        })?;
+        let sao_h = metric_h.unwrap_or(sao);
+        let nbas = self.baos.iter().map(|bao| bao.n_funcs()).sum::<usize>();
+        ensure!(
+            sao.shape() == [nbas, nbas] && sao_h.shape() == [nbas, nbas],
+            "Unexpected shapes of the atomic-orbital overlap matrices: {nbas}×{nbas} expected, but {} and {} found.",
+            sao.shape().iter().join("×"),
+            sao_h.shape().iter().join("×"),
+        );
+
         let thresh = Float::sqrt(self.threshold * other.threshold);
         ensure!(
             self.occupations
@@ -107,9 +119,6 @@ where
                 ))),
             "Overlaps between determinants with fractional occupation numbers are currently not supported."
         );
-
-        let sao = metric.ok_or_else(|| format_err!("No atomic-orbital metric found."))?;
-        let sao_h = metric_h.unwrap_or(sao);
 
         let ov = izip!(
             &self.coefficients,

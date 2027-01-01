@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use anyhow::{self, format_err};
+use anyhow::{self, ensure, format_err};
 use itertools::{Itertools, iproduct, izip};
 use ndarray::{Array2, Array3, Axis, Ix2, s};
 use ndarray_linalg::solve::Determinant;
@@ -313,6 +313,18 @@ where
         let s_ref = self.reference();
         let thresh = s_ref.threshold();
 
+        let nbas = s_ref
+            .baos()
+            .iter()
+            .map(|bao| bao.n_funcs())
+            .sum::<usize>();
+        ensure!(
+            sao.shape() == [nbas, nbas] && sao_h.shape() == [nbas, nbas],
+            "Unexpected shapes of the atomic-orbital overlap matrices: {nbas}×{nbas} expected, but {} and {} found.",
+            sao.shape().iter().join("×"),
+            sao_h.shape().iter().join("×"),
+        );
+
         let ovss_vec = g_self_orbit
             .iter()
             .map(|g_self_res| {
@@ -327,19 +339,18 @@ where
                                 match (g_s_ref.complex_conjugated(), s_ref.complex_conjugated()) {
                                     (false, false) => cw.t().dot(sao_h).dot(cx),
                                     (true, false) => cw.t().dot(sao).dot(cx),
-                                    (false, true) => cx.t().dot(sao).dot(cw),
-                                    (true, true) => cw.t().dot(&sao_h.t()).dot(cx),
+                                    (false, true) => cw.t().dot(&sao.mapv(|x| x.conj())).dot(cx),
+                                    (true, true) => cw.t().dot(&sao_h.map(|x| x.conj())).dot(cx),
                                 }
                             } else {
                                 match (g_s_ref.complex_conjugated(), s_ref.complex_conjugated()) {
                                     (false, false) => cw.t().mapv(|x| x.conj()).dot(sao).dot(cx),
                                     (true, false) => cw.t().mapv(|x| x.conj()).dot(sao_h).dot(cx),
-                                    (false, true) => cx
+                                    (false, true) => cw
                                         .t()
                                         .mapv(|x| x.conj())
-                                        .dot(sao_h)
-                                        .dot(cw)
-                                        .mapv(|x| x.conj()),
+                                        .dot(&sao_h.mapv(|x| x.conj()))
+                                        .dot(cx),
                                     (true, true) => cw.t().mapv(|x| x.conj()).dot(&sao.t()).dot(cx),
                                 }
                             }

@@ -87,6 +87,15 @@ where
             .ok_or_else(|| format_err!("No atomic-orbital four-centre overlap tensor found for density overlap calculation."))?;
         let sao_4c_h = metric_h.unwrap_or(sao_4c);
 
+        let nbas = self.bao.n_funcs();
+        ensure!(
+            sao_4c.shape() == [nbas, nbas, nbas, nbas]
+                && sao_4c_h.shape() == [nbas, nbas, nbas, nbas],
+            "Unexpected shapes of the four-centre atomic-orbital overlap matrices: {nbas}×{nbas}×{nbas}×{nbas} expected, but {} and {} found.",
+            sao_4c.shape().iter().join("×"),
+            sao_4c_h.shape().iter().join("×"),
+        );
+
         if self.complex_symmetric() {
             match (self.complex_conjugated, other.complex_conjugated) {
                 (false, false) => einsum(
